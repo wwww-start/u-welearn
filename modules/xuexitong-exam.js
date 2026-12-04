@@ -222,24 +222,9 @@
         state.stats.failed++;
         log(`第 ${q.index ?? q.seq + 1} 题未取得答案（${ans.source}${ans.reason ? "：" + ans.reason : ""}）`, "error");
       } else {
-        // 直接复用 answer 模块的填充逻辑
-        applied = await (async () => {
-          let n = 0;
-          if (ans.labels.length) {
-            for (const label of ans.labels) {
-              const opt = q.options.find((o) => o.label === label.toUpperCase());
-              if (opt) {
-                opt.node.removeAttribute("href");
-                opt.node.click();
-                n++;
-                await sleep(100);
-              }
-            }
-          } else if (ans.texts.length && typeof window.CXAnswer.fillText === "function") {
-            if (await window.CXAnswer.fillText(q, ans.texts)) n = 1;
-          }
-          return n > 0;
-        })();
+        // 直接复用 answer 模块的**幂等**填充（先读状态、只点差异、回读校验）。
+        // 以前这里自己写了一份"逐个点击"，重复跑一次就会把已选答案点掉。
+        applied = await window.CXAnswer.applyOne(q, ans);
         if (applied) {
           state.stats.answered++;
           log(`第 ${q.index ?? q.seq + 1} 题 ← ${ans.source}: ${ans.labels.join(",") || ans.texts.join(" / ")}`);

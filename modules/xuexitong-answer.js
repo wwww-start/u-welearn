@@ -53,31 +53,18 @@
 
     const s = String(raw == null ? "" : raw).trim();
 
-    // 0) 连写字母：ACD / AC —— prompt 明确要求多选连写，但旧逻辑只认 "A,C"，
-    //    导致所有多选题的答案被当成长文本、填不进去（已复现）。
+    // 0) 选项字母：统一交给 pickAnswerLetters。
+    //    旧实现在这里用 /[^A-Z]/g 全量扒字母，"C、AGI 是…" 会扒出 C/A/G/I，
+    //    单选于是被连点两个选项 —— 既是"选了又被清除"的来源，也是错题的来源。
     if (question.options.length) {
-      const contiguous = s.match(/^[A-Za-z]{1,8}$/);
-      if (contiguous) {
-        const letters = s.toUpperCase().split("");
-        if (letters.every((L) => question.options.some((o) => o.label === L))) {
-          out.labels = letters;
-          return out;
-        }
+      const letters = pickAnswerLetters(s, {
+        type: question.type,
+        labels: question.options.map((o) => o.label),
+      });
+      if (letters.length) {
+        out.labels = letters;
+        return out;
       }
-    }
-
-    // 1) 纯字母串：AC / A,C / A、C
-    const letterOnly = s.match(/^[A-Za-z](?:\s*[,，、/\s]\s*[A-Za-z])*$/);
-    if (letterOnly && question.options.length) {
-      out.labels = s.split(/[,，、/\s]+/).filter(Boolean).map((t) => t.toUpperCase());
-      return out;
-    }
-
-    // 2) "答案是 C" / "选 C" / "正确答案：C"
-    const m1 = s.match(/(?:答案|选择|选)\s*[:：是为]?\s*([A-Za-z](?:\s*[,，、/]\s*[A-Za-z])*)/);
-    if (m1 && question.options.length) {
-      out.labels = m1[1].split(/[,，、/\s]+/).filter(Boolean).map((t) => t.toUpperCase());
-      return out;
     }
 
     // 2.5) 判断题语义映射：AI 常答「对/错/√/×/正确/错误」，选项文本却是「正确/错误」或 T/F
@@ -137,30 +124,266 @@
     try {
       if (question.stem && question.stem.images && question.stem.images.length) return true;
       const t = String((question.stem && question.stem.text) || "");
-      return /[√∫∑∏πλθ≤≥≠∞]|\frac|\sqrt|\begin|[xyz]s*^|ds*[+-]s*ds*[xyz]|矩阵|二次型|行列式|特征值|正交/.test(t);
+      return /[√∫∑∏πλθ≤≥≠∞]|\\frac|\\sqrt|\\begin|[xyz]\s*\^|\d\s*[+-]\s*\d\s*[xyz]|矩阵|二次型|行列式|特征值|正交/.test(t);
     } catch (_) {
       return false;
     }
   }
 
+  /* ---------------- 答案字母抽取（可单测） ---------------- */
+
+  /**
+   * 从 AI 返回文本里抽选项字母。
+   *
+   * 旧实现是 raw.replace(/[^A-Z]/g,"")，只要文本里出现大写字母就全收，
+   * 于是「C、AGI 是通用人工智能的缩写…」被抽成 C/A/G/I，过滤成 A 和 C，
+   * 单选题被连点两下：先选 C 再选 A（或反过来），
+   * 表现就是**用户看到的"选了以后又被清掉/换了"**，同时错题率飙升。
+   *
+   * 现在的规则：
+   *   1. 「答案 / 正确选项 / 选」后面那一小段
+   *   2. 整串就是连写字母（ACD / AC）
+   *   3. 开头 "C." / "C、" / "C)"
+   *   4. 短文本（<=16 字符）里单独成词的字母
+   * 连续大写段只有**每一个字符都是合法标签**时才展开（ACD 展开，AGI 忽略）。
+   */
+  function pickAnswerLetters(raw, ctx) {
+    const c = ctx || {};
+    const valid = new Set((c.labels || []).map((L) => String(L).toUpperCase()));
+    const s = String(raw == null ? "" : raw).toUpperCase().trim();
+    const single = /^(single|judge)$/.test(String(c.type || ""));
+
+    const expand = (chunk) => {
+      const out = [];
+      for (const run of String(chunk || "").match(/[A-Z]{1,8}/g) || []) {
+        if (run.length === 1) {
+          if (valid.has(run)) out.push(run);
+          continue;
+        }
+        const chars = [...run];
+        if (chars.every((ch) => valid.has(ch))) out.push(...chars);
+        // 否则是一个单词（AGI / API / TRUE），忽略
+      }
+      return out;
+    };
+    const dedupe = (arr) => {
+      const seen = new Set();
+      const out = [];
+      for (const L of arr) {
+        if (seen.has(L)) continue;
+        seen.add(L);
+        out.push(L);
+      }
+      return out;
+    };
+    const finish = (arr) => {
+      let list = dedupe(arr);
+      if (!list.length) return [];
+      if (single) list = [list[0]];
+      return list;
+    };
+
+    // 1) 明确的答案指示词
+    const m1 = s.match(/(?:正确答案|答案|正确选项|选择|选|ANSWER)\s*(?:是|为|应该|应选|:|：)?\s*([A-Z][A-Z\s,，、/和与]{0,24})/);
+    if (m1) {
+      const got = finish(expand(m1[1]));
+      if (got.length) return got;
+    }
+
+    // 2) 整串就是连写字母
+    if (/^[A-Z](?:\s*[,，、/和与]?\s*[A-Z]){0,7}$/.test(s)) {
+      const got = finish(expand(s));
+      if (got.length) return got;
+    }
+
+    // 3) 开头 "C." / "C、" / "C)"
+    const m3 = s.match(/^\s*([A-Z])\s*[.．、)）:：]/);
+    if (m3 && valid.has(m3[1])) return finish([m3[1]]);
+
+    // 4) 短文本里单独成词的字母（前后都不是字母/数字）
+    if (s.length <= 16) {
+      const toks = [];
+      const re = /(?<![A-Z0-9])([A-Z])(?![A-Z0-9])/g;
+      let mm;
+      while ((mm = re.exec(s))) toks.push(mm[1]);
+      const got = finish(toks.filter((L) => valid.has(L)));
+      if (got.length) return got;
+    }
+    return [];
+  }
+
+  /* ---------------- 选中状态判定（幂等的基础） ---------------- */
+
+  /**
+   * 学习通（含超星旧版 doHomeWorkNew）的选项点击是**开关**语义：
+   * addChoice(this) 在已选中的选项上再点一次 = 取消选中。
+   * 因此盲点必然出问题——重复跑一次、重复点一次，选中就被自己抹掉了，
+   * 用户看到的就是"选了以后又被清除"、"换题后上一题变成没选"。
+   *
+   * 下面的判定覆盖实测到的几种选中标记：
+   *   span.num_option.check_answer        （旧版作业/测验，采集器实证）
+   *   .answerBg / li 上的 cur / active / check_answer / selected
+   *   input[type=radio|checkbox]:checked
+   *   aria-checked="true"
+   */
+  const SELECTED_MARKS = ["check_answer", "checkAnswer", "cur", "active", "selected", "checked", "is-selected", "ansCur"];
+
+  function hasSelectedMark(el) {
+    if (!el) return false;
+    try {
+      if (el.tagName === "INPUT" && (el.type === "radio" || el.type === "checkbox") && el.checked) return true;
+      if (el.getAttribute && el.getAttribute("aria-checked") === "true") return true;
+      const cls = el.className;
+      if (typeof cls === "string" && cls) {
+        const parts = cls.split(/\s+/);
+        for (const m of SELECTED_MARKS) if (parts.includes(m)) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /** 该选项节点当前是否处于"已选中"状态 */
+  function isOptionSelected(node) {
+    if (!node) return false;
+    if (hasSelectedMark(node)) return true;
+    let kids = [];
+    try { kids = [...node.querySelectorAll("*")]; } catch (_) {}
+    for (const el of kids) if (hasSelectedMark(el)) return true;
+    return false;
+  }
+
+  /** 选项写入隐藏域时真正使用的值（判断题是 data=true/false） */
+  function optionValue(opt) {
+    try {
+      const n = opt.node && opt.node.querySelector ? opt.node.querySelector(".num_option") : null;
+      const d = n && n.getAttribute("data");
+      if (d) return String(d);
+    } catch (_) {}
+    return String(opt.label || "");
+  }
+
+  /** 实时读页面上这一题"我的答案"（不要用 extract 时的快照，那可能是旧的） */
+  function liveMine(question) {
+    const node = question && question.node;
+    if (!node) return "";
+    try {
+      const hidden = node.querySelector(
+        'input[id^="answer"]:not([id^="answertype"]):not([id^="answercheck"]):not([id^="answerId"]):not([id^="answerid"]), ' +
+        'input[name^="answer"]:not([name^="answertype"]):not([name^="answercheck"]):not([name^="answerId"]):not([name^="answerid"])'
+      );
+      if (hidden) return String(hidden.value == null ? "" : hidden.value).trim();
+    } catch (_) {}
+    try {
+      const stu = node.querySelector(".stuAnswerContent");
+      if (stu) return String(stu.textContent || "").trim();
+    } catch (_) {}
+    return "";
+  }
+
+  /** 页面当前"已选中"的选项（用于 diff，避免盲点） */
+  function selectedLabels(question) {
+    const out = [];
+    for (const o of (question && question.options) || []) {
+      if (isOptionSelected(o.node)) out.push(String(o.label).toUpperCase());
+    }
+    if (out.length) return out;
+    // DOM 没有标记时退回隐藏域
+    const mine = liveMine(question);
+    if (!mine) return [];
+    for (const o of (question && question.options) || []) {
+      const v = optionValue(o);
+      if (!v) continue;
+      if (mine === v || mine.toUpperCase().includes(v.toUpperCase())) {
+        out.push(String(o.label).toUpperCase());
+      }
+    }
+    return out;
+  }
+
+  const normSet = (arr) => [...new Set((arr || []).map((x) => String(x).toUpperCase()))].sort().join("");
+
+  /**
+   * 回读校验：页面记录的答案是否等于期望。
+   * 先看隐藏域（最权威，学习通提交时读的就是它），再看 DOM 选中标记。
+   *
+   * 注意值的形态：选择题隐藏域是字母串（"AC"），判断题是 data（"true"/"false"）。
+   * 所以按"每个期望值都是单字符"来判断要不要拆成字符集比较，
+   * 否则 get("true") 会被拆成 t/r/u/e 与 "TRUE" 永远对不上。
+   */
+  function answerTokens(mine, asChars) {
+    const s = String(mine == null ? "" : mine).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return asChars ? [...s] : [s];
+  }
+
+  function sameTokens(a, b) {
+    const A = [...new Set(a || [])].sort().join("|");
+    const B = [...new Set(b || [])].sort().join("|");
+    return A === B;
+  }
+
+  function verifyQuestionAnswer(question, wantLabels) {
+    const want = (wantLabels || []).map((L) => String(L).toUpperCase());
+    if (!want.length) return { ok: true, mine: liveMine(question), via: "noop" };
+    const opts = question.options || [];
+    const wantVals = want.map((L) => {
+      const o = opts.find((x) => String(x.label).toUpperCase() === L);
+      return String(o ? optionValue(o) : L).toUpperCase();
+    });
+    const asChars = wantVals.every((v) => v.length === 1);
+    const mine = liveMine(question);
+    if (mine) {
+      const ok = sameTokens(answerTokens(mine, asChars), wantVals);
+      return { ok, mine, via: "hidden", want: wantVals.join("") };
+    }
+    const sel = selectedLabels(question);
+    return { ok: sameTokens(sel, want), mine: sel.join(""), via: "dom", want: want.join("") };
+  }
+
   /* ---------------- 填充 ---------------- */
 
+  /**
+   * 点一个选项（**幂等**）：已经选中就不再点。
+   * @returns {boolean} 该选项此刻是否处于选中状态
+   */
   function clickOption(question, label) {
-    const opt = question.options.find((o) => o.label === label.toUpperCase());
+    const want = String(label || "").toUpperCase();
+    const opt = (question.options || []).find((o) => String(o.label).toUpperCase() === want);
     if (!opt) return false;
     // 答题卡（题号导航）绝对不能点：点一下就是"跳到第 N 题"
     if (window.CXModel.isAnswerSheetNode && window.CXModel.isAnswerSheetNode(opt.node)) {
-      log("跳过 " + label + "：目标属于答题卡/导航，不是选项", "warn");
+      log("跳过 " + want + "：目标属于答题卡/导航，不是选项", "warn");
       return false;
     }
+    // ★ 关键：已选中就别再点。学习通的 addChoice 是开关，重复点会把答案清掉。
+    if (isOptionSelected(opt.node)) return true;
     try {
-      opt.node.scrollIntoView({ block: "center" });
+      try { opt.node.scrollIntoView({ block: "center" }); } catch (_) {}
       // 移除 href 防止跳转（实测页面按钮常带 href）
-      opt.node.removeAttribute("href");
+      try { opt.node.removeAttribute("href"); } catch (_) {}
       opt.node.click();
       return true;
     } catch (e) {
-      log("点击选项 " + label + " 失败：" + e.message, "warn");
+      log("点击选项 " + want + " 失败：" + e.message, "warn");
+      return false;
+    }
+  }
+
+  /**
+   * 取消选中一个已选选项（仅多选重答时用于清掉多余的旧选项）。
+   */
+  function unclickOption(question, label) {
+    const want = String(label || "").toUpperCase();
+    const opt = (question.options || []).find((o) => String(o.label).toUpperCase() === want);
+    if (!opt) return false;
+    if (window.CXModel.isAnswerSheetNode && window.CXModel.isAnswerSheetNode(opt.node)) return false;
+    if (!isOptionSelected(opt.node)) return true;
+    try {
+      try { opt.node.scrollIntoView({ block: "center" }); } catch (_) {}
+      try { opt.node.removeAttribute("href"); } catch (_) {}
+      opt.node.click();
+      return true;
+    } catch (e) {
+      log("取消选项 " + want + " 失败：" + e.message, "warn");
       return false;
     }
   }
@@ -208,7 +431,11 @@
    * 回答单题。
    * 顺序：页面已有答案 → 超星 AI（若有）→ 自带模型（公式题带整题截图）
    */
-  async function answerOne(question, { relationType, modelConfig, prefer = "auto" }) {
+  async function answerOne(question, options) {
+    // 以前这里是解构形参，函数体却引用 opts.verifyFormula —— 未定义变量被外层
+    // try/catch 静默吞掉，公式题的双采样复核从来没有真正跑过。现在显式取别名。
+    const opts = options || {};
+    const { relationType, modelConfig, prefer = "auto" } = opts;
     // 1) 页面已有标准答案
     if (question.answers.right) {
       const norm = normalizeAnswer(question.answers.right, question);
@@ -305,15 +532,81 @@
     return norm;
   }
 
-  /** 写入一题 */
+  /**
+   * 写入一题（幂等 + 回读校验）。
+   *
+   * 旧实现只做一件事：把每个答案字母点一下。
+   * 于是（1）已经选过又被点一次 → 学习通开关语义把它取消掉；
+   *     （2）点完不看结果，页面因为异步渲染/翻页重建 DOM 把标记冲掉也发现不了。
+   * 现在先读页面现状，只点"需要变的那个"，点完回读隐藏域确认。
+   */
   async function applyOne(question, answer) {
     if (answer.labels.length) {
-      let n = 0;
-      for (const label of answer.labels) {
-        if (clickOption(question, label)) n++;
-        await sleep(120);
+      const want = answer.labels.map((L) => String(L).toUpperCase());
+      const before = selectedLabels(question);
+      const single = /^(single|judge)$/.test(String(question.type || ""));
+      // 单选/判断/多选：只有当前已选集合与目标集合完全一致才跳过（避免多选已选 ABC 而目标 AC 时误跳过）
+      const alreadyOk = normSet(before) === normSet(want);
+      if (alreadyOk && verifyQuestionAnswer(question, want).ok) {
+        log("第 " + (question.index ?? question.seq + 1) + " 题已是目标答案，跳过点击（避免开关语义把答案清掉）");
+        return true;
       }
-      return n > 0;
+
+      // 多选重答：先取消不在目标里的多余已选项
+      if (!single) {
+        const extras = before.filter((L) => !want.includes(L));
+        for (const label of extras) {
+          unclickOption(question, label);
+          await sleep(150);
+        }
+      }
+
+      let n = 0;
+      for (const label of want) {
+        if (clickOption(question, label)) n++;
+        await sleep(150);
+      }
+      if (!n) return false;
+
+      // 回读校验。
+      // ⚠️ 只有在"页面确实读出了勾选/答案状态、但内容不对"时才补点；
+      //    missing 由可读的状态算出来，只会是真正没选中的选项，补点是安全的。
+      //    若整页都读不出状态（chk.mine 为空），补点等于把刚点上的答案再点一次，
+      //    在开关语义下就是**取消**——宁可报"无法确认"，也不能把答案抹掉。
+      let chk = verifyQuestionAnswer(question, want);
+      if (!chk.ok && chk.mine) {
+        await sleep(250);
+        chk = verifyQuestionAnswer(question, want);
+        if (!chk.ok) {
+          const missing = want.filter((L) => !selectedLabels(question).includes(L));
+          if (missing.length) {
+            log(
+              "第 " + (question.index ?? question.seq + 1) + " 题回读不一致（期望 " + want.join(",") +
+              " 实际 " + (chk.mine || "-") + "），补点 " + missing.join(","),
+              "warn"
+            );
+            for (const label of missing) clickOption(question, label);
+            await sleep(250);
+            chk = verifyQuestionAnswer(question, want);
+          }
+        }
+      }
+      if (!chk.ok) {
+        if (!chk.mine) {
+          log(
+            "第 " + (question.index ?? question.seq + 1) + " 题已点击 " + want.join(",") +
+            "，但读不出页面选中状态（不做补点，避免开关语义取消答案）。请人工核对。",
+            "warn"
+          );
+          return true;
+        }
+        log(
+          "第 " + (question.index ?? question.seq + 1) + " 题答案未能写入页面（期望 " + want.join(",") +
+          " 实际 " + (chk.mine || "空") + "）",
+          "error"
+        );
+      }
+      return chk.ok;
     }
     if (answer.texts.length) {
       return fillText(question, answer.texts);
@@ -321,37 +614,124 @@
     return false;
   }
 
+  /** 整卷回读：返回仍未作答的题目（用于跑完给用户一个准确的结论） */
+  function hasTextInputFilled(q) {
+    if ((q.editors || []).some((e) => String((e.body && e.body.innerText) || "").replace(/\u200b/g, "").trim().length > 0)) {
+      return true;
+    }
+    // 选择题/判断题不检查普通 input（避免误把 hidden/radio/answertype 当成已填文本）
+    if (q && q.options && q.options.length) return false;
+    const li = q && q.node;
+    if (!li || !li.querySelectorAll) return false;
+    try {
+      const inputs = [...li.querySelectorAll('textarea, input[type="text"], .ans-input, [contenteditable="true"]')];
+      for (const el of inputs) {
+        if (el.tagName === "INPUT" && /^(hidden|radio|checkbox|button|submit)$/i.test(String(el.type || ""))) {
+          continue;
+        }
+        const v = el.isContentEditable ? el.innerText : el.value;
+        if (String(v || "").replace(/\u200b/g, "").trim().length > 0) return true;
+      }
+      for (const fr of li.querySelectorAll("iframe")) {
+        let d = null;
+        try { d = fr.contentDocument; } catch (_) {}
+        const body = d && (d.querySelector('[contenteditable="true"]') || d.body);
+        if (body && String(body.innerText || "").replace(/\u200b/g, "").trim().length > 0) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function verifyAll(questions) {
+    const list = questions || [];
+    const unanswered = [];
+    for (const q of list) {
+      const mine = liveMine(q);
+      const domSel = selectedLabels(q);
+      const textFilled = hasTextInputFilled(q);
+      const filled =
+        (q.options && q.options.length ? !!(mine || domSel.length) : !!(mine || textFilled)) || textFilled;
+      if (!filled) {
+        unanswered.push({
+          index: q.index ?? (q.seq != null ? q.seq + 1 : null),
+          type: q.type,
+          stem: String((q.stem && q.stem.text) || "").slice(0, 40),
+        });
+      }
+    }
+    return { total: list.length, unansweredCount: unanswered.length, unanswered };
+  }
+
   /* ---------------- 提交 ---------------- */
+
+  function isShown(el) {
+    if (!el || !el.isConnected) return false;
+    try {
+      const st = (el.ownerDocument && el.ownerDocument.defaultView ? el.ownerDocument.defaultView : window).getComputedStyle(el);
+      if (st && (st.display === "none" || st.visibility === "hidden" || st.opacity === "0")) return false;
+      if (typeof el.getClientRects === "function") return el.getClientRects().length > 0;
+    } catch (_) {}
+    return el.offsetParent !== null;
+  }
+
+  function allSameOriginDocs() {
+    const docs = [];
+    const walk = (doc, depth) => {
+      if (!doc || depth > 6) return;
+      if (!docs.includes(doc)) docs.push(doc);
+      let frames = [];
+      try { frames = [...doc.querySelectorAll("iframe")]; } catch (_) {}
+      for (const fr of frames) {
+        let d = null;
+        try { d = fr.contentDocument; } catch (_) {}
+        if (d && d.body) walk(d, depth + 1);
+      }
+    };
+    walk(document, 0);
+    return docs;
+  }
 
   async function confirmDialog() {
     await sleep(600);
-    for (const sel of ["#popok", ".popBottom .confirm", ".confirm", '[class*="confirm"]']) {
-      const btn = document.querySelector(sel);
-      if (btn && btn.offsetParent !== null) {
-        try {
-          btn.removeAttribute("href");
-          btn.click();
-          log("已点确认弹窗：" + sel);
-          await sleep(500);
-          return true;
-        } catch (_) {}
+    const docs = allSameOriginDocs();
+    for (const doc of docs) {
+      for (const sel of ["#popok", ".popBottom .confirm", ".AlertCon02 .confirm", ".confirm", '[class*="confirm"]']) {
+        let btn = null;
+        try { btn = doc.querySelector(sel); } catch (_) {}
+        if (btn && isShown(btn)) {
+          try {
+            btn.removeAttribute("href");
+            btn.click();
+            log("已点确认弹窗：" + sel);
+            await sleep(500);
+            return true;
+          } catch (_) {}
+        }
       }
     }
     return false;
   }
 
   async function submitPaper() {
-    const candidates = [
-      ...document.querySelectorAll(
-        'a, button, .btn, [class*="submit"], [onclick*="submit"]'
-      ),
-    ].filter((el) => /提交|交卷|保存并提交/.test((el.textContent || "").trim()) && el.offsetParent !== null);
+    const docs = allSameOriginDocs();
+    let btn = null;
+    for (const doc of docs) {
+      let candidates = [];
+      try {
+        candidates = [
+          ...doc.querySelectorAll('a, button, .btn, [class*="submit"], [onclick*="submit"]'),
+        ].filter((el) => /提交|交卷|保存并提交/.test((el.textContent || "").trim()) && isShown(el));
+      } catch (_) {}
+      if (candidates.length) {
+        btn = candidates[0];
+        break;
+      }
+    }
 
-    if (!candidates.length) {
+    if (!btn) {
       log("未找到提交按钮", "warn");
       return false;
     }
-    const btn = candidates[0];
     try {
       btn.removeAttribute("href");
       btn.click();
@@ -369,18 +749,23 @@
     const deadline = Date.now() + (timeoutMs || 15000);
     while (Date.now() < deadline) {
       await sleep(800);
-      const marked = document.querySelectorAll(".marking_dui, .marking_cuo, .mark_score");
-      if (marked.length) {
-        const rights = document.querySelectorAll(".marking_dui").length;
-        const wrongs = document.querySelectorAll(".marking_cuo").length;
-        const scores = [...document.querySelectorAll(".mark_score")].map((n) =>
-          parseFloat((n.textContent || "0").replace(/[^\d.]/g, ""))
-        );
-        const total = scores.reduce((a, b) => a + (isNaN(b) ? 0 : b), 0);
-        return { ok: true, rights, wrongs, totalScore: total };
-      }
-      if (/已完成|已提交|待批阅/.test(document.body.innerText)) {
-        return { ok: true, text: "页面显示已完成/待批阅" };
+      for (const doc of allSameOriginDocs()) {
+        let marked = [];
+        try { marked = doc.querySelectorAll(".marking_dui, .marking_cuo, .mark_score"); } catch (_) {}
+        if (marked.length) {
+          const rights = doc.querySelectorAll(".marking_dui").length;
+          const wrongs = doc.querySelectorAll(".marking_cuo").length;
+          const scores = [...doc.querySelectorAll(".mark_score")].map((n) =>
+            parseFloat((n.textContent || "0").replace(/[^\d.]/g, ""))
+          );
+          const total = scores.reduce((a, b) => a + (isNaN(b) ? 0 : b), 0);
+          return { ok: true, rights, wrongs, totalScore: total };
+        }
+        try {
+          if (doc.body && /已完成|已提交|待批阅/.test(doc.body.innerText || "")) {
+            return { ok: true, text: "页面显示已完成/待批阅" };
+          }
+        } catch (_) {}
       }
     }
     return { ok: false, reason: "提交后未检测到判分标记" };
@@ -397,6 +782,8 @@
         // 默认**不自动提交**：填完只把答案写进页面，等用户核对后手动提交
         autoSubmit: false,
         maxQuestions: 200,
+        // 已有作答的题默认不覆盖（学习通选项是开关，重答会先取消再选，风险大）
+        overwrite: false,
       },
       options || {}
     );
@@ -415,16 +802,37 @@
     state.stats.total = questions.length;
     log("扫描到 " + questions.length + " 道题，开始作答");
 
-    for (const q of questions.slice(0, opts.maxQuestions)) {
+    const markQ = (node, st, lbl) => {
+      try { if (window.CXModel && window.CXModel.markQuestion) window.CXModel.markQuestion(node, st, lbl); } catch (_) {}
+    };
+    const scrollQ = (q) => {
+      try {
+        if (window.CXModel && window.CXModel.scrollToQuestion) {
+          window.CXModel.scrollToQuestion(q.node, q.doc, { smooth: true, topMargin: 56 });
+        } else if (q.node && q.node.scrollIntoView) {
+          q.node.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      } catch (_) {}
+    };
+
+    const slice = questions.slice(0, opts.maxQuestions);
+    const failedSeqs = new Set();
+
+    for (const q of slice) {
       if (state.paused) {
         log("已暂停");
         break;
       }
-      if (q.answers.mine) {
+      if (q.answers.mine && !opts.overwrite) {
         state.stats.alreadyAnswered++;
-        log(`第 ${q.index ?? q.seq + 1} 题已有作答，跳过`);
+        markQ(q.node, "done", "✓ 已有作答");
+        log(`第 ${q.index ?? q.seq + 1} 题已有作答，跳过（不覆盖）`);
         continue;
       }
+
+      scrollQ(q);
+      markQ(q.node, "active", "AI 作答中…");
+      await sleep(220);
 
       const answer = await answerOne(q, opts);
       const applied = await applyOne(q, answer);
@@ -442,6 +850,7 @@
 
       if (applied) {
         state.stats.answered++;
+        markQ(q.node, "done", "✓ 已填写");
         if (answer.disagree && answer.disagree.indexOf("|") > 0) {
           const pair = answer.disagree.split("|");
           disagreeList.push({ index: q.index ?? q.seq + 1, first: pair[0], second: pair[1] });
@@ -452,12 +861,47 @@
         );
       } else {
         state.stats.failed++;
+        failedSeqs.add(q.seq);
+        markQ(q.node, "error", "! 需核对");
         const reason = answer.reason ||
           (answer.labels && answer.labels.length ? "选项未匹配到页面元素" : "未取得可用答案");
         failedList.push({ index: q.index ?? q.seq + 1, type: q.type, reason });
         log(`第 ${q.index ?? q.seq + 1} 题填充失败：${reason}`, "error");
       }
-      await sleep(600);
+      await sleep(500);
+    }
+
+    // 整卷二轮自动补答：对首轮失败或回读仍未填的题自动重试 1 轮，防漏题
+    if (!state.paused) {
+      const midVerify = verifyAll(slice);
+      const missedIndices = new Set(midVerify.unanswered.map((u) => u.index));
+      const retryList = slice.filter(
+        (q) => failedSeqs.has(q.seq) || missedIndices.has(q.index ?? (q.seq != null ? q.seq + 1 : null))
+      );
+      if (retryList.length) {
+        log("检测到 " + retryList.length + " 道失败/未填题，开始二轮自动补答…", "warn");
+        for (const q of retryList) {
+          if (state.paused) break;
+          scrollQ(q);
+          markQ(q.node, "active", "补答重试中…");
+          await sleep(220);
+          const answer2 = await answerOne(q, opts);
+          const applied2 = await applyOne(q, answer2);
+          if (applied2) {
+            state.stats.answered++;
+            if (failedSeqs.has(q.seq) && state.stats.failed > 0) state.stats.failed--;
+            failedSeqs.delete(q.seq);
+            const idxNum = q.index ?? q.seq + 1;
+            const fi = failedList.findIndex((f) => f.index === idxNum);
+            if (fi !== -1) failedList.splice(fi, 1);
+            markQ(q.node, "done", "✓ 补答已填");
+            log(`第 ${idxNum} 题二轮补答成功`);
+          } else {
+            markQ(q.node, "error", "! 仍未填");
+          }
+          await sleep(450);
+        }
+      }
     }
 
     let submitResult = null;
@@ -466,6 +910,19 @@
       state.stats.submitted = submitted ? 1 : 0;
       submitResult = submitted ? await verifyAfterSubmit() : { ok: false, reason: "提交未成功" };
       log("提交结果：" + JSON.stringify(submitResult));
+    }
+
+    // 整卷回读：以页面最终状态为准，而不是"我点了几个"
+    let verify = null;
+    try {
+      verify = verifyAll(questions);
+      if (verify.unansweredCount) {
+        log("回读发现仍有 " + verify.unansweredCount + " 题没有答案", "warn");
+      } else if (verify.total) {
+        log("回读确认 " + verify.total + " 题都已写入页面");
+      }
+    } catch (e) {
+      log("回读校验异常：" + e.message, "warn");
     }
 
     state.running = false;
@@ -497,11 +954,21 @@
       hint = hint ? hint + " " + line : line;
     }
 
+    if (verify && verify.unansweredCount) {
+      const brief = verify.unanswered.slice(0, 12)
+        .map((u) => "第" + u.index + "题(" + (u.type || "?") + ")")
+        .join("；");
+      const line = "回读页面仍有 " + verify.unansweredCount + " 题未作答 → " + brief +
+        (verify.unansweredCount > 12 ? " …" : "") + "。请手动确认这些题。";
+      hint = hint ? hint + " " + line : line;
+    }
+
     return {
       ok: true,
       stats: { ...state.stats },
       results: state.results,
       submitResult,
+      verify,
       hint,
       logs: state.logs.slice(-50),
     };
@@ -512,6 +979,15 @@
     // 供考试模块复用
     fillText,
     clickOption,
+    applyOne,
+    // 幂等/回读用的底层能力（考试模块、旧版模块共用同一套判定，避免各自盲点）
+    isOptionSelected,
+    selectedLabels,
+    liveMine,
+    verifyAll,
+    verifyQuestionAnswer,
+    pickAnswerLetters,
+    looksEncrypted,
     pause() {
       state.paused = true;
       return { ok: true };

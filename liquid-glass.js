@@ -4,7 +4,7 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const reducedTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
   const finePointer = matchMedia('(pointer: fine)');
-  const surfaceSelector = '.app-header,.stat-card,.glass-switch-row,#cxPanel,.modal-content,.template-card';
+  const surfaceSelector = '.app-header,.cx-panel,.stat-card,.glass-switch-row,.modal-content,.template-card';
   let frame = 0, active = null, x = 0, y = 0;
   const enabled = () => !reducedMotion.matches && !reducedTransparency.matches && finePointer.matches;
   function clearSurface(surface) {

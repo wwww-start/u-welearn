@@ -299,7 +299,10 @@
         // 判断题 / 单选 / 多选 共用 li 选项结构
         const options =
           type === "judge" || CHOICE_TYPES[type] ? readChoiceOptions(timu) : [];
-        const hidden = timu.querySelector('input[type="hidden"][name^="answer"]');
+        const hidden = timu.querySelector(
+          'input[type="hidden"][name^="answer"]:not([name^="answertype"]):not([name^="answercheck"]):not([name^="answerId"]):not([name^="answerid"]), ' +
+          'input[type="hidden"][id^="answer"]:not([id^="answertype"]):not([id^="answercheck"]):not([id^="answerId"]):not([id^="answerid"])'
+        );
         const numEl = timu.querySelector(".Zy_TItle i");
         out.push({
           seq: seq++,
@@ -323,12 +326,70 @@
 
   /* ---------------- 填充 ---------------- */
 
-  /** 判断题：点 li */
-  function fillJudge(question, label) {
-    const target = question.options.find(
-      (o) => o.label === String(label).toUpperCase()
-    );
+  /**
+   * 学习通的 addChoice 是**开关**：在已选中的选项上再点一次就是取消。
+   * 所以这里所有填充都必须"先看再点"——重复跑一次、重复点一下，
+   * 都会把答案自己抹掉（用户实测现象："选了以后又清除了选项"）。
+   */
+  function cxAnswerApi() {
+    return window.CXAnswer || null;
+  }
+
+  function isSelected(question, label) {
+    const opt = question.options.find((o) => o.label === String(label).toUpperCase());
+    if (!opt) return false;
+    const api = cxAnswerApi();
+    if (api && api.isOptionSelected) {
+      try { return !!api.isOptionSelected(opt.node); } catch (_) {}
+    }
+    try {
+      const num = opt.node.querySelector(".num_option, i");
+      return !!num && /(^|\s)(check_answer|cur|active|selected)(\s|$)/.test(num.className || "");
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /** 该题隐藏域里现在记的答案 */
+  function hiddenValue(question) {
+    try {
+      const h = question.node.querySelector(
+        'input[type="hidden"][name^="answer"]:not([name^="answertype"]):not([name^="answercheck"]):not([name^="answerId"]):not([name^="answerid"]), ' +
+        'input[type="hidden"][id^="answer"]:not([id^="answertype"]):not([id^="answercheck"]):not([id^="answerId"]):not([id^="answerid"])'
+      );
+      return clean(h && h.value);
+    } catch (_) {
+      return "";
+    }
+  }
+
+  /** 选项写入隐藏域时用的值（判断题是 data=true/false） */
+  function valueOf(question, label) {
+    const opt = question.options.find((o) => o.label === String(label).toUpperCase());
+    if (!opt) return String(label).toUpperCase();
+    return String(opt.value || opt.label || "").toUpperCase();
+  }
+
+  /** 隐藏域值的分词：选择题是字母串（"AC"），判断题是 data（"true"/"false"） */
+  function answerTokens(mine, asChars) {
+    const s = String(mine == null ? "" : mine).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return asChars ? [...s] : [s];
+  }
+
+  function sameTokens(a, b) {
+    const A = [...new Set(a || [])].sort().join("|");
+    const B = [...new Set(b || [])].sort().join("|");
+    return A === B;
+  }
+
+  /** 点一个选项（幂等：已选中就不点） */
+  function clickOne(question, label) {
+    const target = question.options.find((o) => o.label === String(label).toUpperCase());
     if (!target) return false;
+    if (isSelected(question, label)) return true;
+    try {
+      target.node.scrollIntoView({ block: "nearest" });
+    } catch (_) {}
     try {
       target.node.click();
       return true;
@@ -337,14 +398,12 @@
     }
   }
 
-  /** 判断题：按"对/错"文本填 */
-  function fillJudgeByText(question, text) {
-    const t = String(text || "");
-    const wantTrue = /^(对|正确|是|√|true|T)$/i.test(t.trim()) || /对/.test(t);
-    const target = question.options.find((o) =>
-      wantTrue ? o.value === "true" : o.value === "false"
-    );
-    if (!target) return fillJudge(question, wantTrue ? "A" : "B");
+  /** 取消选中一个已选选项（仅多选重答时用于清掉多余的旧选项） */
+  function unclickOne(question, label) {
+    const target = question.options.find((o) => o.label === String(label).toUpperCase());
+    if (!target) return false;
+    if (!isSelected(question, label)) return true;
+    try { target.node.scrollIntoView({ block: "nearest" }); } catch (_) {}
     try {
       target.node.click();
       return true;
@@ -354,31 +413,193 @@
   }
 
   /**
-   * 选择题：按答案里的字母逐个点击
-   * 支持 "C"、"AC"、"A,C"、"答案是 C" 等形态
+   * 把一组字母写进页面，并回读隐藏域确认。
+   * @returns {boolean} 页面最终是否等于期望答案
    */
-  function fillChoice(question, answer) {
-    const raw = String(answer == null ? "" : answer).toUpperCase();
-    // 优先匹配 "答案/选" 后面的连续字母；否则取所有独立大写字母
-    let letters = [];
-    const m = raw.match(/(?:答案|选择|选)\s*[:：是为]?\s*([A-Z](?:\s*[,，、/]?\s*[A-Z])*)/);
-    if (m) letters = m[1].replace(/[^A-Z]/g, "").split("");
-    if (!letters.length) letters = raw.replace(/[^A-Z]/g, "").split("");
-    // 去掉常见的干扰词（TRUE/FALSE 等已由判断题处理）
-    const valid = [...new Set(letters)].filter((L) => question.options.some((o) => o.label === L));
-    if (!valid.length) return false;
-    let n = 0;
-    for (const L of valid) {
-      if (fillJudge(question, L)) n++;
+  function applyLabels(question, labels) {
+    const want = (labels || []).map((L) => String(L).toUpperCase()).filter(Boolean);
+    if (!want.length) return false;
+    const wantVals = want.map((L) => String(valueOf(question, L)).toUpperCase());
+    const asChars = wantVals.every((v) => v.length === 1);
+
+    // 多选重答：先取消不在目标里的多余已选项
+    if (question.type === "multiple") {
+      for (const opt of question.options || []) {
+        const L = String(opt.label).toUpperCase();
+        if (!want.includes(L) && isSelected(question, L)) {
+          unclickOne(question, L);
+        }
+      }
     }
-    return n > 0;
+
+    for (const L of want) clickOne(question, L);
+
+    let mine = hiddenValue(question);
+    if (!mine) {
+      // 页面不写隐藏域时退回 DOM 标记
+      const curSel = (question.options || []).filter((o) => isSelected(question, o.label)).map((o) => String(o.label).toUpperCase());
+      return sameTokens(curSel, want);
+    }
+    if (sameTokens(answerTokens(mine, asChars), wantVals)) return true;
+
+    // 补点缺失的那几个（只补缺失，绝不重复点已选中的）
+    const missing = want.filter((L) => !isSelected(question, L));
+    for (const L of missing) clickOne(question, L);
+    mine = hiddenValue(question);
+    if (!mine) {
+      const curSel = (question.options || []).filter((o) => isSelected(question, o.label)).map((o) => String(o.label).toUpperCase());
+      return sameTokens(curSel, want);
+    }
+    return sameTokens(answerTokens(mine, asChars), wantVals);
   }
 
-  /** 填空/简答：写第一个编辑器 */
-  function fillText(question, text) {
-    if (!question.editors || !question.editors.length) return false;
-    const r = fillEditor(question.editors[0], text);
-    return r.ok;
+  /** 判断题：按字母填 */
+  function fillJudge(question, label) {
+    return applyLabels(question, [label]);
+  }
+
+  /** 判断题：按"对/错"文本（或 A/B 字母）填 */
+  function fillJudgeByText(question, text) {
+    const raw = String(text == null ? "" : text).trim();
+    if (!raw) return false;
+    // 若直接给了选项字母（A/B），直接匹配选项
+    if (/^[A-B]$/i.test(raw)) {
+      return applyLabels(question, [raw.toUpperCase()]);
+    }
+    // 先判否定（防止「不对」「不正确」被 /对/ 误判为 true）
+    const isFalse = /(不对|不正确|错|错误|否|×|✗|false)/i.test(raw) || /^[FN]$/i.test(raw);
+    const isTrue = !isFalse && (/(对|正确|是|√|✓|true)/i.test(raw) || /^[TY]$/i.test(raw));
+    if (!isFalse && !isTrue) return false;
+    const wantTrue = isTrue;
+    const target =
+      question.options.find((o) => (wantTrue ? o.value === "true" : o.value === "false")) ||
+      question.options.find((o) => {
+        const s = String(o.text || "");
+        return wantTrue ? /^(对|正确|是|√)/.test(s) : /^(错|错误|否|×)/.test(s);
+      }) ||
+      question.options.find((o) => o.label === (wantTrue ? "A" : "B"));
+    if (!target) return false;
+    return applyLabels(question, [target.label]);
+  }
+
+  /**
+   * 选择题：按答案里的字母填。
+   *
+   * 旧实现 raw.replace(/[^A-Z]/g,"") 会把整段解释里的大写字母全当答案，
+   * 单选题被连点多个选项（先选再换/再取消）。现在统一走
+   * CXAnswer.pickAnswerLetters：只认"答案指示词后的字母 / 连写字母 / 选项前缀"，
+   * 且单选只取第一个。
+   */
+  function fillChoice(question, answer) {
+    const labels = question.options.map((o) => o.label);
+    let letters = [];
+    const api = cxAnswerApi();
+    if (api && api.pickAnswerLetters) {
+      try {
+        letters = api.pickAnswerLetters(answer, { type: question.type, labels }) || [];
+      } catch (_) {}
+    }
+    if (!letters.length) {
+      // 兜底：非常保守——整串只有字母/分隔符时才认
+      const raw = String(answer == null ? "" : answer).toUpperCase().trim();
+      if (/^[A-Z](?:\s*[,，、/]?\s*[A-Z]){0,7}$/.test(raw)) {
+        letters = raw.match(/[A-Z]/g) || [];
+        const allValid = letters.every((L) => labels.includes(L));
+        if (!allValid) letters = [];
+      }
+    }
+    letters = [...new Set(letters)].filter((L) => labels.includes(L));
+    if (!letters.length) return false;
+    if (question.type === "single" || question.type === "judge") letters = [letters[0]];
+    return applyLabels(question, letters);
+  }
+
+  /** 判断填空/简答是否已有内容（兼容 UEditor iframe、隐藏 textarea 与懒加载 .InpDIV） */
+  function isTextQuestionFilled(q) {
+    if ((q.editors || []).some((e) => (e.body?.innerText || "").replace(/\u200b/g, "").trim().length > 0)) {
+      return true;
+    }
+    try {
+      const node = q && q.node;
+      if (!node || !node.querySelectorAll) return false;
+      for (const ta of node.querySelectorAll("textarea")) {
+        if (String(ta.value || "").replace(/\u200b/g, "").trim().length > 0) return true;
+      }
+      for (const div of node.querySelectorAll(".InpDIV")) {
+        if (String(div.textContent || "").replace(/\u200b/g, "").trim().length > 0) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /** 填空/简答：支持多空（数组或逗号/换行分隔）与学习通懒加载 .InpDIV 占位 */
+  async function fillText(question, text) {
+    const node = question && question.node;
+    let editors = (question && question.editors) || [];
+    const inpDivs = node && node.querySelectorAll ? [...node.querySelectorAll(".InpDIV")] : [];
+    const textareas = node && node.querySelectorAll ? [...node.querySelectorAll("textarea")] : [];
+    const slotCount = Math.max(editors.length, inpDivs.length, textareas.length);
+    if (!slotCount) return false;
+
+    let parts;
+    if (Array.isArray(text)) {
+      parts = text.map((x) => String(x == null ? "" : x).trim()).filter(Boolean);
+    } else {
+      const raw = String(text == null ? "" : text).trim();
+      if (slotCount > 1) {
+        const byLine = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        const byComma = raw.split(/[,，;；]/).map((s) => s.trim()).filter(Boolean);
+        parts = byLine.length >= slotCount ? byLine : byComma.length >= slotCount ? byComma : [raw];
+      } else {
+        parts = [raw];
+      }
+    }
+    if (!parts.length) return false;
+
+    let okCount = 0;
+    for (let i = 0; i < slotCount; i++) {
+      const val = parts[i] != null ? parts[i] : parts[0];
+      const inpDiv = inpDivs[i] || null;
+      let ed = editors[i] || null;
+
+      // 学习通填空题的 .edui-editor 默认隐藏，必须先点 .InpDIV 激活编辑器
+      if (inpDiv) {
+        const edHidden = !ed || !ed.body || (ed.container && ed.container.offsetParent === null);
+        if (edHidden) {
+          try { inpDiv.click(); } catch (_) {}
+          await sleep(160);
+          if (node) {
+            editors = findEditors(node);
+            question.editors = editors;
+            ed = editors[i] || null;
+          }
+        }
+      }
+
+      let slotOk = false;
+      if (ed && ed.body) {
+        const r = fillEditor(ed, val);
+        if (r && r.ok) slotOk = true;
+      }
+      // 同步写入对应 textarea 与 .InpDIV 展示层，确保隐藏态或失焦后值也不丢
+      const ta = textareas[i] || null;
+      if (ta) {
+        try {
+          ta.value = val;
+          ta.dispatchEvent(new Event("input", { bubbles: true }));
+          ta.dispatchEvent(new Event("change", { bubbles: true }));
+          slotOk = true;
+        } catch (_) {}
+      }
+      if (inpDiv) {
+        try {
+          if (!String(inpDiv.textContent || "").trim()) inpDiv.textContent = val;
+          slotOk = true;
+        } catch (_) {}
+      }
+      if (slotOk) okCount++;
+    }
+    return okCount > 0;
   }
 
   /* ---------------- 提交 ---------------- */
@@ -421,16 +642,12 @@
       total: qs.length,
       byType: qs.reduce((a, q) => (a[q.type] = (a[q.type] || 0) + 1, a), {}),
       answered: qs.filter((q) => {
-        const hidden = q.node.querySelector('input[type="hidden"][name^="answer"]');
-        // 判断题 / 选择题：看隐藏域
+        // 判断题 / 选择题：看隐藏域（排除 answertype）
         if (q.type === "judge" || CHOICE_TYPES[q.type]) {
-          return !!(hidden && hidden.value);
+          return !!hiddenValue(q);
         }
-        // 填空 / 简答：看编辑器内容
-        return (q.editors || []).some((e) => {
-          const t = (e.body?.innerText || "").replace(/\u200b/g, "").trim();
-          return t.length > 0;
-        });
+        // 填空 / 简答：看编辑器 / textarea / .InpDIV
+        return isTextQuestionFilled(q);
       }).length,
     };
   }
@@ -448,13 +665,19 @@
     });
   }
 
-  /** 逐层滚动：让目标元素真正进入**顶层**视口 */
-  function forceScrollTo(node, doc) {
+  /** 逐层滚动：优先用 CXModel.scrollToQuestion 精确滚外层容器，解决 4121px scrolling="no" iframe 滚不到底的问题 */
+  function forceScrollTo(node, doc, smooth) {
+    if (window.CXModel && window.CXModel.scrollToQuestion) {
+      try {
+        window.CXModel.scrollToQuestion(node, doc, { smooth: !!smooth, topMargin: 56 });
+        return;
+      } catch (_) {}
+    }
     let current = node;
     let currentDoc = doc || node.ownerDocument || document;
     let guard = 0;
     while (guard++ < 8) {
-      try { current.scrollIntoView({ block: "center", behavior: "auto" }); } catch (_) {}
+      try { current.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" }); } catch (_) {}
       const win = currentDoc.defaultView;
       if (!win || win === window) break;
       const fe = win.frameElement;
@@ -462,28 +685,36 @@
       current = fe;
       currentDoc = fe.ownerDocument;
     }
-    // 最后再对顶层窗口补一次
-    try { node.scrollIntoView({ block: "center", behavior: "auto" }); } catch (_) {}
+    try { node.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" }); } catch (_) {}
   }
 
-  /** 确认元素落在顶层视口内；不在就反复调整 */
+  /** 确认元素落在顶层视口内；按可见交集判定，避免 678px+ 高题干被误判不可见 */
   async function ensureVisible(question, tries) {
     const max = tries || 6;
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 720;
+    const calcVis = (r) => {
+      const visW = Math.min(vw, r.x + r.width) - Math.max(0, r.x);
+      const visH = Math.min(vh, r.y + r.height) - Math.max(0, r.y);
+      const minW = Math.min(Math.max(40, r.width * 0.5), 120);
+      const minH = Math.min(Math.max(60, r.height * 0.55), vh * 0.55, 180);
+      return { visW, visH, ok: visW >= minW && visH >= minH };
+    };
     for (let i = 0; i < max; i++) {
       const r = absoluteRect(question.node, question.doc);
-      const fitsY = r.y >= 4 && r.y + Math.min(r.height, window.innerHeight - 8) <= window.innerHeight;
-      const fitsX = r.x >= 0 && r.x < window.innerWidth;
-      if (fitsY && fitsX) return { ok: true, rect: r, tries: i };
-      forceScrollTo(question.node, question.doc);
-      await sleep(350);
+      const v = calcVis(r);
+      if (v.ok) return { ok: true, rect: r, visH: v.visH, tries: i };
+      forceScrollTo(question.node, question.doc, false);
+      await sleep(280);
     }
     const r = absoluteRect(question.node, question.doc);
-    return { ok: false, rect: r, tries: max };
+    const v = calcVis(r);
+    return { ok: v.ok || v.visH >= 80, rect: r, visH: v.visH, tries: max };
   }
 
   /** 保留旧接口：只做滚动 */
   function revealNode(node, doc) {
-    forceScrollTo(node, doc);
+    forceScrollTo(node, doc, true);
   }
 
   async function cropDataUrl(fullDataUrl, rect) {
@@ -533,7 +764,10 @@
 
   /**
    * 作答整页练习。
-   * @param {object} opts { modelConfig, perQuestionTimeoutMs, maxQuestions }
+   * @param {object} opts {
+   *   modelConfig, perQuestionTimeoutMs, maxQuestions, includeShortAnswer,
+   *   overwrite=false（已有作答默认不覆盖）, saveDraftAfter=false
+   * }
    */
   async function run(opts) {
     const options = Object.assign(
@@ -542,18 +776,167 @@
         perQuestionTimeoutMs: 45000,
         maxQuestions: 100,
         includeShortAnswer: true,
+        // 默认不覆盖已有作答：学习通的选项点击是开关语义，
+        // 对着"已选中的选项"再点一次 = 取消选中，于是答案被自己的脚本清掉。
+        overwrite: false,
+        // 跑完（未提交时）点一下「暂时保存」，否则切任务点/刷新后答案全丢
+        saveDraftAfter: false,
       },
       opts || {}
     );
 
+    // 重入保护：并发两次 run 会把每个选项点两遍，等于把答案全部取消。
+    if (window.__CX_LEGACY_RUNNING__) {
+      return {
+        ok: false,
+        stats: { total: 0, answered: 0, failed: 0, skipped: 0, alreadyAnswered: 0 },
+        results: [],
+        hint: "已有一次答题正在进行。为避免重复点击把已选答案取消，本次调用已忽略。",
+      };
+    }
+    window.__CX_LEGACY_RUNNING__ = true;
+    window.__CX_LEGACY_PAUSED__ = false;
+    try {
+      return await runInner(options);
+    } finally {
+      window.__CX_LEGACY_RUNNING__ = false;
+    }
+  }
+
+  function pause() {
+    window.__CX_LEGACY_PAUSED__ = true;
+    return { ok: true };
+  }
+
+  function verifyPage(questions) {
+    const unanswered = [];
+    for (const q of questions) {
+      if (q.type === "fill" || q.type === "short") {
+        if (!isTextQuestionFilled(q)) unanswered.push({ index: q.index, type: q.type, seq: q.seq });
+        continue;
+      }
+      if (!hiddenValue(q) && !(q.options || []).some((o) => isSelected(q, o.label))) {
+        unanswered.push({ index: q.index, type: q.type, seq: q.seq });
+      }
+    }
+    return { total: questions.length, unansweredCount: unanswered.length, unanswered };
+  }
+
+  function markQ(node, state, label) {
+    try {
+      if (window.CXModel && window.CXModel.markQuestion) {
+        window.CXModel.markQuestion(node, state, label);
+      }
+    } catch (_) {}
+  }
+
+  async function processOneQuestion(q, options, passLabel) {
+    // 逐题平滑自动下拉 + 冰蓝高亮框（U校园同款视觉反馈）
+    forceScrollTo(q.node, q.doc, true);
+    markQ(q.node, "active", passLabel || "AI 作答中…");
+    await sleep(220);
+
+    // 取图策略：**文本优先**，只有题干/选项文本不可信或含公式图时才截图。
+    let img = null;
+    const api = cxAnswerApi();
+    const stemText = String((q.stem && q.stem.text) || "");
+    const stemBad = api && api.looksEncrypted ? api.looksEncrypted(stemText) : !stemText;
+    const optTextMissing = (q.options || []).some((o) => String(o.text || "").trim().length < 2);
+    const hasFormulaImg = !!(q.stem && q.stem.images && q.stem.images.length);
+    if (stemBad || optTextMissing || hasFormulaImg) {
+      try {
+        img = await screenshotQuestion(q);
+      } catch (e) {
+        // 若截屏失败但题干文字仍有可读内容，降级纯文本继续作答而不是直接漏题
+        if (stemText.length < 6) {
+          markQ(q.node, "error", "! 取图失败");
+          return { applied: false, error: "取图失败：" + e.message };
+        }
+      }
+    }
+
+    let ai = null;
+    try {
+      ai = await Promise.race([
+        window.CXAI.askByModel(q, options.modelConfig, img),
+        sleep(options.perQuestionTimeoutMs).then(() => ({ ok: false, reason: "超时" })),
+      ]);
+    } catch (e) {
+      ai = { ok: false, reason: e.message };
+    }
+
+    if (!ai || !ai.ok) {
+      markQ(q.node, "error", "! 作答失败");
+      return { applied: false, error: (ai && ai.reason) || "AI 无结果" };
+    }
+
+    let applied = false;
+    if (q.type === "judge") {
+      applied = fillJudgeByText(q, ai.text);
+    } else if (CHOICE_TYPES[q.type]) {
+      applied = fillChoice(q, ai.text);
+    } else {
+      applied = await fillText(q, Array.isArray(ai.text) ? ai.text : String(ai.text || "").trim());
+    }
+
+    markQ(q.node, applied ? "done" : "error", applied ? "✓ 已填写" : "! 需核对");
+    return {
+      applied,
+      answer: String(ai.text || "").slice(0, 80),
+      via: ai.via,
+      mine: hiddenValue(q),
+    };
+  }
+
+  /** 判断抽取出的旧版测验是否全部为已完成/只读回顾态（无可作答控件且无提交按钮） */
+  function isReadonlyCompleted(questions) {
+    if (!questions || !questions.length) return false;
+    const hasInteractive = questions.some(
+      (q) =>
+        (q.options && q.options.length > 0) ||
+        (q.editors && q.editors.length > 0) ||
+        !!(q.node && q.node.querySelector && q.node.querySelector(".InpDIV, textarea"))
+    );
+    if (hasInteractive) return false;
+    const docs = [...new Set(questions.map((q) => q.doc).filter(Boolean))];
+    const hasSubmit = docs.some((d) => {
+      try { return !!d.querySelector(".btnSubmit, a.btnSubmit"); } catch (_) { return false; }
+    });
+    return !hasSubmit;
+  }
+
+  async function runInner(options) {
     const questions = extract();
     const results = [];
-    const stats = { total: questions.length, answered: 0, failed: 0, skipped: 0 };
+    const stats = { total: questions.length, answered: 0, failed: 0, skipped: 0, alreadyAnswered: 0, retried: 0 };
 
-    for (const q of questions.slice(0, options.maxQuestions)) {
-      // 判断题：已有答案就跳过
-      if (q.type === "judge" && q.answers.mine) {
+    // 实测：已完成的章节测验（如成绩 100 分）仍含 .TiMu/.Zy_TItle，但无 li[qid]、无 .edui-editor、无 .btnSubmit。
+    // 直接跳过，避免白白截图和浪费 DeepSeek API 调用。
+    if (isReadonlyCompleted(questions)) {
+      stats.alreadyAnswered = questions.length;
+      stats.skipped = questions.length;
+      return {
+        ok: true,
+        readonly: true,
+        stats,
+        results,
+        verify: { total: questions.length, unansweredCount: 0, unanswered: [] },
+        drafted: false,
+        hint: "当前章节测验已完成（只读回顾态，无可作答选项/提交按钮），已自动跳过，未调用 AI。",
+      };
+    }
+
+    const slice = questions.slice(0, options.maxQuestions);
+    const failedSeqs = new Set();
+
+    for (const q of slice) {
+      if (window.__CX_LEGACY_PAUSED__) break;
+      const alreadyFilled =
+        q.type === "fill" || q.type === "short" ? isTextQuestionFilled(q) : !!q.answers.mine;
+      if (alreadyFilled && !options.overwrite) {
+        stats.alreadyAnswered++;
         stats.skipped++;
+        markQ(q.node, "done", "✓ 已有作答");
         results.push({ seq: q.seq, index: q.index, type: q.type, source: "existing", applied: true });
         continue;
       }
@@ -562,56 +945,75 @@
         continue;
       }
 
-      let img = null;
-      try {
-        img = await screenshotQuestion(q);
-      } catch (e) {
-        results.push({ seq: q.seq, index: q.index, type: q.type, error: "取图失败：" + e.message });
-        stats.failed++;
-        continue;
-      }
-
-      let ai = null;
-      try {
-        ai = await Promise.race([
-          window.CXAI.askByModel(q, options.modelConfig, img),
-          sleep(options.perQuestionTimeoutMs).then(() => ({ ok: false, reason: "超时" })),
-        ]);
-      } catch (e) {
-        ai = { ok: false, reason: e.message };
-      }
-
-      if (!ai || !ai.ok) {
-        results.push({
-          seq: q.seq, index: q.index, type: q.type,
-          error: (ai && ai.reason) || "AI 无结果",
-        });
-        stats.failed++;
-        continue;
-      }
-
-      let applied = false;
-      if (q.type === "judge") {
-        applied = fillJudgeByText(q, ai.text);
-      } else if (CHOICE_TYPES[q.type]) {
-        applied = fillChoice(q, ai.text);
+      const r = await processOneQuestion(q, options, "AI 作答中…");
+      if (r.applied) {
+        stats.answered++;
       } else {
-        applied = fillText(q, String(ai.text || "").trim());
+        stats.failed++;
+        failedSeqs.add(q.seq);
       }
-
-      if (applied) stats.answered++;
-      else stats.failed++;
-
       results.push({
         seq: q.seq, index: q.index, type: q.type,
-        answer: String(ai.text || "").slice(0, 80),
-        via: ai.via, applied,
+        answer: r.answer, via: r.via, applied: r.applied, mine: r.mine, error: r.error,
       });
 
-      await sleep(400);
+      await sleep(380);
     }
 
-    return { stats, results };
+    // 整卷二轮自动补答：对首轮失败或回读仍未填的题目再滚回重答 1 轮，最大限度杜绝漏题
+    if (!window.__CX_LEGACY_PAUSED__) {
+      const midVerify = verifyPage(slice);
+      const missedSeqs = new Set(failedSeqs);
+      for (const u of midVerify.unanswered) {
+        if (u.seq != null) missedSeqs.add(u.seq);
+      }
+      const retryList = slice.filter(
+        (q) => missedSeqs.has(q.seq) && !(q.type === "short" && !options.includeShortAnswer)
+      );
+      for (const q of retryList) {
+        if (window.__CX_LEGACY_PAUSED__) break;
+        stats.retried++;
+        const r2 = await processOneQuestion(q, options, "补答重试中…");
+        if (r2.applied) {
+          stats.answered++;
+          if (failedSeqs.has(q.seq) && stats.failed > 0) stats.failed--;
+          failedSeqs.delete(q.seq);
+        }
+        results.push({
+          seq: q.seq, index: q.index, type: q.type, retry: true,
+          answer: r2.answer, via: r2.via, applied: r2.applied, mine: r2.mine, error: r2.error,
+        });
+        await sleep(380);
+      }
+    }
+
+    const verify = verifyPage(questions);
+    for (const u of verify.unanswered) {
+      const q = questions.find((x) => x.seq === u.seq);
+      if (q) markQ(q.node, "error", "! 仍未填");
+    }
+
+    // 未提交时先暂存，避免切任务点/刷新把答案冲掉
+    let drafted = false;
+    if (options.saveDraftAfter && stats.answered > 0) {
+      try {
+        const r = saveDraft();
+        drafted = !!(r && r.ok);
+      } catch (_) {}
+    }
+
+    let hint = null;
+    if (stats.alreadyAnswered && !stats.answered && !stats.failed) {
+      hint = "本页 " + stats.alreadyAnswered + " 题都已有作答，已按默认策略全部跳过（不覆盖、也不会因为重复点击而清空）。" +
+        "要重答请先清空作答，或用「重答」模式。";
+    }
+    if (verify.unansweredCount) {
+      const line = "回读仍有 " + verify.unansweredCount + " 题没写进页面：" +
+        verify.unanswered.slice(0, 10).map((u) => "第" + u.index + "题(" + u.type + ")").join("；") + "。";
+      hint = hint ? hint + " " + line : line;
+    }
+
+    return { ok: true, stats, results, verify, drafted, hint };
   }
 
   window.CXLegacy = {
@@ -633,5 +1035,13 @@
     screenshotQuestion,
     revealNode,
     run,
+    pause,
+    // 幂等填充底层能力（便于自测与排查）
+    isSelected,
+    hiddenValue,
+    valueOf,
+    applyLabels,
+    verifyPage,
+    isReadonlyCompleted,
   };
 })();

@@ -90,8 +90,28 @@
   /** 方法 A：截图 + 裁剪（需要 background 的 captureVisibleTab） */
   async function imageFromScreenshot(node) {
     if (!node) throw new Error("缺少题目节点");
-    node.scrollIntoView({ block: "center", behavior: "instant" });
-    await new Promise((r) => setTimeout(r, 250));
+    // 优先使用 CXModel.scrollToQuestion 精确滚顶层容器（兼容 4000px+ scrolling="no" iframe）
+    if (window.CXModel && window.CXModel.scrollToQuestion) {
+      try { window.CXModel.scrollToQuestion(node, node.ownerDocument, { smooth: false, topMargin: 56 }); } catch (_) {}
+    } else {
+      try {
+        let cur = node;
+        let doc = node.ownerDocument || document;
+        let guard = 0;
+        while (cur && guard++ < 8) {
+          try { cur.scrollIntoView({ block: "center", behavior: "instant" }); } catch (_) {}
+          const win = doc && doc.defaultView;
+          if (!win || win === window) break;
+          let fe = null;
+          try { fe = win.frameElement; } catch (_) {}
+          if (!fe) break;
+          cur = fe;
+          doc = fe.ownerDocument;
+        }
+        try { node.scrollIntoView({ block: "center", behavior: "instant" }); } catch (_) {}
+      } catch (_) {}
+    }
+    await new Promise((r) => setTimeout(r, 260));
     // 跨 iframe 时 getBoundingClientRect 是**子文档坐标**，必须换算到顶层视口
     const rect =
       window.CXModel && window.CXModel.absoluteRect
@@ -251,9 +271,9 @@
   async function askByModel(question, modelConfig, imageDataUrl, opts) {
     const prompt = buildAnswerPrompt(question, !!imageDataUrl);
 
-    const callOnce = (maxTokens) => new Promise((resolve) => {
+    const callOnce = (maxTokens, img) => new Promise((resolve) => {
       chrome.runtime.sendMessage(
-        { action: "callAI", config: modelConfig, prompt, imageDataUrl: imageDataUrl || null, maxTokens },
+        { action: "callAI", config: modelConfig, prompt: img ? prompt : buildAnswerPrompt(question, false), imageDataUrl: img || null, maxTokens },
         (r) => {
           if (chrome.runtime.lastError) return resolve({ success: false, error: chrome.runtime.lastError.message });
           resolve(r || { success: false, error: "no response" });
@@ -262,10 +282,18 @@
     });
 
     const baseTokens = (opts && opts.maxTokens) || 8192;
-    let res = await callOnce(baseTokens);
+    let usedImage = !!imageDataUrl;
+    let res = await callOnce(baseTokens, imageDataUrl);
     // 推理把预算吃光 → 放大一倍再试一次
     if (!res.success && /EMPTY_CONTENT|空内容|max_tokens|截断/i.test(String(res.error || ""))) {
-      res = await callOnce(baseTokens * 2);
+      res = await callOnce(baseTokens * 2, imageDataUrl);
+    }
+    // 若模型/网关不支持多模态 image_url 且题干有文字，自动降级为纯文本重试
+    if (!res.success && imageDataUrl &&
+        /image_url|multimodal|vision|unknown variant|unsupported|400|EMPTY_CONTENT/i.test(String(res.error || "")) &&
+        question && question.stem && String(question.stem.text || "").trim().length >= 4) {
+      usedImage = false;
+      res = await callOnce(baseTokens, null);
     }
     if (!res.success) return { ok: false, text: "", via: "model", reason: res.error };
     const raw = String(res.data || "");
@@ -280,7 +308,7 @@
       };
     }
     const parsed = parseModelAnswer(raw);
-    return { ok: !!parsed, text: parsed, via: imageDataUrl ? "model+image" : "model", raw };
+    return { ok: !!parsed, text: parsed, via: usedImage ? "model+image" : "model", raw };
   }
 
   /**
@@ -291,25 +319,40 @@
     const prompt = [
       "这是一道选择题，请只输出正确选项的字母（多选连写，例如 AC）。",
       "题干：" + ((question.stem && question.stem.text) || ""),
-      opts ? "选项：\n" + opts : "（选项见截图）"
-      ,
+      opts ? "选项：\n" + opts : "（选项见截图）",
       "",
-      "只输出字母，不要解释，不要公式，不要标点。",
+      '只返回 JSON，格式：{"answer":"<选项字母>"}，不要解释，不要公式。',
     ].join("\n");
-    const res = await new Promise((resolve) => {
+    const callOnce = (maxTokens, img) => new Promise((resolve) => {
       chrome.runtime.sendMessage(
-        { action: "callAI", config: modelConfig, prompt, imageDataUrl: imageDataUrl || null },
+        { action: "callAI", config: modelConfig, prompt, imageDataUrl: img || null, maxTokens },
         (r) => {
           if (chrome.runtime.lastError) return resolve({ success: false, error: chrome.runtime.lastError.message });
           resolve(r || { success: false, error: "no response" });
         }
       );
     });
+    let res = await callOnce(4096, imageDataUrl);
+    if (!res.success && /EMPTY_CONTENT|空内容|max_tokens|截断/i.test(String(res.error || ""))) {
+      res = await callOnce(8192, imageDataUrl);
+    }
+    if (!res.success && imageDataUrl &&
+        /image_url|multimodal|vision|unknown variant|unsupported|400|EMPTY_CONTENT/i.test(String(res.error || ""))) {
+      res = await callOnce(4096, null);
+    }
     if (!res.success) return { ok: false, text: "", reason: res.error };
     const raw = String(res.data || "").trim();
-    const m = raw.match(/[A-Za-z]{1,8}/);
-    if (!m) return { ok: false, text: raw.slice(0, 40), reason: "模型未给出字母" };
-    return { ok: true, text: m[0].toUpperCase(), via: "model+retry" };
+    // 先剥掉 JSON 外壳（避免 {"answer":"C"} 被正则误匹配成 "ANSWER"）
+    const parsed = parseModelAnswer(raw);
+    const candidate = Array.isArray(parsed) ? parsed.join("") : String(parsed || raw).trim();
+    const labels = (question.options || []).map((o) => o.label);
+    if (window.CXAnswer && window.CXAnswer.pickAnswerLetters && labels.length) {
+      const picked = window.CXAnswer.pickAnswerLetters(candidate, { type: question.type, labels });
+      if (picked.length) return { ok: true, text: picked.join(""), via: "model+retry" };
+    }
+    const m = candidate.toUpperCase().match(/[A-Z]{1,8}/);
+    if (!m) return { ok: false, text: candidate.slice(0, 40), reason: "模型未给出字母" };
+    return { ok: true, text: m[0], via: "model+retry" };
   }
   /**
    * 解析模型回答。
@@ -318,8 +361,10 @@
    * 因此按「完整JSON → 正则提取 → 字母串 → 原文」四级降级。
    */
   function parseModelAnswer(raw) {
-    const s = String(raw == null ? "" : raw).trim();
+    let s = String(raw == null ? "" : raw).trim();
     if (!s) return "";
+    // 剥掉 Markdown 代码块围栏（DeepSeek 常返回 ```json ... ```）
+    s = s.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
 
     // 1) 完整 JSON
     const jsonMatch = s.match(/\{[\s\S]*\}/);

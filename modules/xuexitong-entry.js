@@ -264,19 +264,25 @@
     // ---- 扫描 ----
     if (req.action === "cxScan") {
       const qs = collectQuestions();
-            if (!qs.length) {
-              sendResponse({
-                success: true,
-                data: {
-                  stats: { total: 0, answered: 0, failed: 0, skipped: 0 },
-                  hint: "本页识别到 0 道题：pageType=" + pageType + "，legacy=" + isLegacy() +
-                    "，.questionLi=" + document.querySelectorAll(".questionLi").length +
-                    "，.TiMu=" + document.querySelectorAll(".TiMu").length +
-                    "。请点面板「结构自检」后反馈。",
-                },
-              });
-              return;
-            }      const legacy = isLegacy();
+      const legacy = isLegacy();
+      if (!qs.length) {
+        sendResponse({
+          success: true,
+          data: {
+            pageType,
+            legacy,
+            count: 0,
+            byType: {},
+            questions: [],
+            stats: { total: 0, answered: 0, failed: 0, skipped: 0 },
+            hint: "本页识别到 0 道题：pageType=" + pageType + "，legacy=" + legacy +
+              "，.questionLi=" + document.querySelectorAll(".questionLi").length +
+              "，.TiMu=" + document.querySelectorAll(".TiMu").length +
+              "。请点面板「结构自检」后反馈。",
+          },
+        });
+        return true;
+      }
       sendResponse({
         success: true,
         data: {
@@ -373,6 +379,38 @@
                 handled: done,
               },
             });
+          } else if (name === "fillState") {
+            // 逐题打印"页面现在记的答案 / DOM 上被标记为选中的选项"，
+            // 用来核对"选了又被清除"到底是脚本重复点，还是页面重渲染把标记冲掉。
+            const qs = collectQuestions();
+            const selOf = (o) =>
+              window.CXAnswer && window.CXAnswer.isOptionSelected
+                ? window.CXAnswer.isOptionSelected(o.node)
+                : false;
+            const mineOf = (q) =>
+              window.CXLegacy && window.CXLegacy.hiddenValue
+                ? window.CXLegacy.hiddenValue(q)
+                : window.CXAnswer
+                  ? window.CXAnswer.liveMine(q)
+                  : "";
+            sendResponse({
+              success: true,
+              data: {
+                pageType,
+                legacy: isLegacy(),
+                count: qs.length,
+                rows: qs.map((q) => ({
+                  index: q.index ?? (q.seq != null ? q.seq + 1 : null),
+                  type: q.type,
+                  qid: q.qid,
+                  mine: mineOf(q),
+                  selected: (q.options || []).filter(selOf).map((o) => o.label),
+                  options: (q.options || []).map(
+                    (o) => o.label + (selOf(o) ? "✓" : "") + ":" + String(o.text || "").slice(0, 24)
+                  ),
+                })),
+              },
+            });
           } else if (name === "resume") {
             const s = await window.CXVideo.readResume();
             sendResponse({ success: true, data: s });
@@ -393,6 +431,15 @@
         sendResponse({ success: false, error: ro });
         return true;
       }
+      // 并发保护：同时跑两轮答题＝把每个选项点两遍＝把答案全部取消
+      if (window.__CX_LEGACY_RUNNING__ || (window.CXAnswer && window.CXAnswer.status().running) ||
+          (window.CXExam && window.CXExam.status().running)) {
+        sendResponse({
+          success: false,
+          error: "已有一轮答题在进行中。重复启动会因学习通的选项开关语义把已选答案点掉，请等它跑完，或先点「停止」。",
+        });
+        return true;
+      }
       (async () => {
         const modelConfig = await getModelConfig();
         try {
@@ -405,7 +452,7 @@
             });
             // legacy 取到 0 题而新版结构有题时，兜底走新版控制器
             if (!r || !r.stats || !r.stats.total) {
-              const modern = window.CXModel.extractQuestions();
+              const modern = (window.CXModel.extractQuestionsDeep || window.CXModel.extractQuestions)();
               if (modern.length) {
                 r = await window.CXAnswer.run({
                   relationType: window.CXAI.RELATION.WORK,
@@ -452,6 +499,11 @@
         sendResponse({ success: false, error: ro });
         return true;
       }
+      if (window.__CX_LEGACY_RUNNING__ || (window.CXAnswer && window.CXAnswer.status().running) ||
+          (window.CXExam && window.CXExam.status().running)) {
+        sendResponse({ success: false, error: "已有一轮答题在进行中，请等它跑完或先点「停止」。" });
+        return true;
+      }
       (async () => {
         const modelConfig = await getModelConfig();
         try {
@@ -477,6 +529,7 @@
     if (req.action === "cxStop") {
       window.CXVideo?.stop?.();
       window.CXAnswer?.pause?.();
+      window.CXLegacy?.pause?.();
       window.CXExam?.pause?.();
       sendResponse({ success: true });
       return true;
@@ -488,7 +541,9 @@
         try {
           let submitted = false;
           if (isLegacy()) {
-            submitted = !!window.CXLegacy.submit().ok;
+            submitted = window.CXVideo && window.CXVideo.submitLegacyTask
+              ? await window.CXVideo.submitLegacyTask()
+              : !!window.CXLegacy.submit().ok;
           } else if (pageType === "exam") {
             submitted = await window.CXExam.submitExam();
           } else {
@@ -505,17 +560,26 @@
     // ---- 核对：列出未作答题目 ----
     if (req.action === "cxVerify") {
       const qs = collectQuestions();
-      const unanswered = qs
-        .filter((q) => !(q.answers && q.answers.mine))
-        .map((q) => ({
-          seq: q.seq,
-          index: q.index,
-          type: q.type,
-          stem: (q.stem?.text || "").slice(0, 40),
-        }));
+      const legacy = isLegacy();
+      let res = null;
+      if (legacy && window.CXLegacy && window.CXLegacy.verifyPage) {
+        res = window.CXLegacy.verifyPage(qs);
+      } else if (window.CXAnswer && window.CXAnswer.verifyAll) {
+        res = window.CXAnswer.verifyAll(qs);
+      } else {
+        const unanswered = qs
+          .filter((q) => !(q.answers && q.answers.mine))
+          .map((q) => ({
+            seq: q.seq,
+            index: q.index,
+            type: q.type,
+            stem: (q.stem?.text || "").slice(0, 40),
+          }));
+        res = { total: qs.length, unansweredCount: unanswered.length, unanswered };
+      }
       sendResponse({
         success: true,
-        data: { total: qs.length, unansweredCount: unanswered.length, unanswered },
+        data: res,
       });
       return true;
     }
@@ -523,12 +587,24 @@
     // ---- 兼容 popup 原有的 getStatus ----
     if (req.action === "getStatus") {
       const qs = collectQuestions();
+      const legacy = isLegacy();
+      let answeredCount = 0;
+      if (legacy && window.CXLegacy && window.CXLegacy.verifyPage) {
+        const v = window.CXLegacy.verifyPage(qs);
+        answeredCount = Math.max(0, v.total - v.unansweredCount);
+      } else if (window.CXAnswer && window.CXAnswer.verifyAll) {
+        const v = window.CXAnswer.verifyAll(qs);
+        answeredCount = Math.max(0, v.total - v.unansweredCount);
+      } else {
+        answeredCount = qs.filter((q) => q.answers && q.answers.mine).length;
+      }
       sendResponse({
         pageType,
-        legacy: isLegacy(),
+        legacy,
         questionCount: qs.length,
-        answeredCount: qs.filter((q) => q.answers && q.answers.mine).length,
+        answeredCount,
         isRunning:
+          !!window.__CX_LEGACY_RUNNING__ ||
           !!window.CXVideo?.status?.().running ||
           !!window.CXAnswer?.status?.().running ||
           !!window.CXExam?.status?.().running,

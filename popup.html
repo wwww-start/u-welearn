@@ -9,10 +9,15 @@
 </head>
 <body>
   <div class="app">
-    <!-- 顶部标题栏 -->
+    <!-- 顶部液态玻璃栏 -->
     <header class="app-header">
       <div class="brand">
-        <span class="logo-icon">✦</span>
+        <span class="logo-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z"/>
+            <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/>
+          </svg>
+        </span>
         <span class="title">AI Answer Bot</span>
         <div class="status-badge" id="statusBadge">
           <span class="status-dot" id="statusDot"></span>
@@ -20,127 +25,221 @@
         </div>
       </div>
       <div class="header-actions">
-        <button class="icon-btn" id="openTemplatesBtn" title="模板管理">
-          <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+        <button class="icon-btn" id="openTemplatesBtn" title="站点模板管理" aria-label="站点模板管理">
+          <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
         </button>
-        <button class="icon-btn" id="openSettingsBtn" title="API 设置">
-          <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+        <button class="icon-btn" id="openSettingsBtn" title="AI 模型与 API 设置" aria-label="AI 模型与 API 设置">
+          <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/>
+          </svg>
         </button>
       </div>
     </header>
 
     <!-- 主内容区域 -->
     <main class="app-content">
-      <!-- 学习通专属面板（检测到 chaoxing / xuexitong 时显示） -->
-      <div id="cxPanel" style="display:none;margin-bottom:12px">
-        <div class="section-header" style="margin-bottom:8px">
-          <span>学习通 · <span id="cxPageType">-</span></span>
-          <button class="btn-text" id="cxRefresh">刷新</button>
+      <!-- 学习通专属液态玻璃工作台 -->
+      <section id="cxPanel" class="cx-panel" style="display:none" aria-label="学习通助手">
+        <div class="cx-panel-head">
+          <div class="cx-context-pill">
+            <span class="cx-platform-tag">学习通</span>
+            <span class="cx-page-type" id="cxPageType">-</span>
+          </div>
+          <button class="cx-refresh-btn" id="cxRefresh" type="button" title="刷新页面状态" aria-label="刷新学习通状态">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 11-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
+            </svg>
+            <span>刷新</span>
+          </button>
         </div>
 
-        <div class="action-row" style="display:flex;gap:6px">
-          <button class="btn btn-primary" id="cxVideoBtn" style="flex:1">刷视频</button>
-          <button class="btn btn-primary" id="cxAnswerBtn" style="flex:1">答题</button>
+        <!-- 双模式液态玻璃分段切换 -->
+        <div class="cx-tabs" role="tablist" aria-label="学习通功能模式" data-active-tab="video">
+          <span class="cx-tab-glider" aria-hidden="true"></span>
+          <button class="cx-tab is-active" type="button" role="tab" id="cxTabVideo" aria-selected="true" aria-controls="cxPaneVideo" data-cx-tab="video">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="4.5" width="19" height="15" rx="3.5"/>
+              <polygon points="10,9.2 15.5,12 10,14.8" fill="currentColor" stroke="none"/>
+            </svg>
+            <span>视频助手</span>
+          </button>
+          <button class="cx-tab" type="button" role="tab" id="cxTabAnswer" aria-selected="false" aria-controls="cxPaneAnswer" data-cx-tab="answer">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 3H7a2.5 2.5 0 00-2.5 2.5v13A2.5 2.5 0 007 21h10a2.5 2.5 0 002.5-2.5V8.5L14 3z"/>
+              <path d="M9 12.5l2 2 4-4"/>
+            </svg>
+            <span>解题助手</span>
+          </button>
         </div>
 
-        <label style="display:flex;align-items:flex-start;gap:8px;margin:10px 4px;font-size:12px;color:#555;cursor:pointer;line-height:1.5">
-          <input id="cxAutoAnswer" type="checkbox" checked style="margin-top:2px">
-          <span>刷课时自动答题且自动提交（不勾则只刷视频，跳过答题、看 PPT 等其他部分）</span>
-        </label>
+        <!-- 面板一：视频助手 -->
+        <div class="cx-pane is-active" id="cxPaneVideo" role="tabpanel" aria-labelledby="cxTabVideo" data-cx-pane="video">
+          <div class="cx-primary-row">
+            <button class="btn btn-primary cx-hero-btn" id="cxVideoBtn" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8 5.5v13l11-6.5-11-6.5z"/>
+              </svg>
+              <span>开始刷视频</span>
+            </button>
+            <button class="btn btn-outline cx-stop-btn" id="cxStopBtn" type="button">停止</button>
+          </div>
 
-        <div class="action-row" style="display:flex;gap:6px">
-          <button class="btn btn-outline" id="cxStopBtn" style="flex:1">停止</button>
+          <div class="cx-control-list">
+            <div class="cx-control-row">
+              <div class="cx-control-copy">
+                <span class="cx-control-title">播放倍速</span>
+                <span class="cx-control-sub">配合播放器守卫平滑加速</span>
+              </div>
+              <select id="cxRate" class="cx-select" aria-label="播放倍速">
+                <option value="1">1.0x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2" selected>2.0x</option>
+                <option value="2.5">2.5x</option>
+                <option value="3">3.0x</option>
+                <option value="4">4.0x</option>
+              </select>
+            </div>
+
+            <label class="cx-switch-row">
+              <span class="cx-control-copy">
+                <span class="cx-control-title">自动处理测验并提交</span>
+                <span class="cx-control-sub">含视频内嵌题；关闭则只刷视频</span>
+              </span>
+              <input id="cxAutoAnswer" class="glass-toggle" type="checkbox" role="switch" checked>
+            </label>
+
+            <label class="cx-switch-row">
+              <span class="cx-control-copy">
+                <span class="cx-control-title">播完自动切下一任务点</span>
+                <span class="cx-control-sub">依次播完同页视频后自动续跑</span>
+              </span>
+              <input id="cxAutoNext" class="glass-toggle" type="checkbox" role="switch" checked>
+            </label>
+
+            <label class="cx-switch-row">
+              <span class="cx-control-copy">
+                <span class="cx-control-title">跳到最后一段</span>
+                <span class="cx-control-sub">快速定位到结尾前 5 秒</span>
+              </span>
+              <input id="cxSeekTail" class="glass-toggle" type="checkbox" role="switch">
+            </label>
+          </div>
         </div>
 
-        <div class="action-row" style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn btn-outline" id="cxVerifyBtn" style="flex:1">核对未作答</button>
-          <button class="btn btn-primary" id="cxSubmitBtn" style="flex:1;background:#c0392b">确认提交</button>
-        </div>
-        <div class="action-row" style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn btn-outline" id="cxInspectBtn" style="flex:1;font-size:12px">结构自检（页面不适配时点我）</button>
-        </div>
-        <div style="font-size:11px;color:#c0392b;margin:6px 4px;line-height:1.5">
-          ⚠ 默认<b>不会自动提交</b>。作答完成后请先核对，再点「确认提交」。
+        <!-- 面板二：解题助手 -->
+        <div class="cx-pane" id="cxPaneAnswer" role="tabpanel" aria-labelledby="cxTabAnswer" data-cx-pane="answer" hidden>
+          <div class="cx-primary-row">
+            <button class="btn btn-primary cx-hero-btn" id="cxAnswerBtn" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l1.8 4.9L18.5 9.7l-4.7 1.8L12 16.5l-1.8-5-4.7-1.8 4.7-1.8L12 3z"/>
+              </svg>
+              <span>智能答题</span>
+            </button>
+            <button class="btn btn-outline cx-stop-btn" id="cxStopBtnAlt" type="button">停止</button>
+          </div>
+
+          <div class="cx-control-list">
+            <label class="cx-switch-row">
+              <span class="cx-control-copy">
+                <span class="cx-control-title">已作答题目也重答</span>
+                <span class="cx-control-sub">默认跳过已有作答，防止开关反选</span>
+              </span>
+              <input id="cxOverwrite" class="glass-toggle" type="checkbox" role="switch">
+            </label>
+          </div>
+
+          <div class="cx-sub-actions">
+            <button class="btn btn-outline" id="cxVerifyBtn" type="button">核对未作答</button>
+            <button class="btn btn-danger-glass" id="cxSubmitBtn" type="button">确认提交</button>
+          </div>
+
+          <div class="cx-footer-tools">
+            <span class="cx-caution-note">默认不自动提交，请先核对再手动确认</span>
+            <button class="btn-text cx-inspect-link" id="cxInspectBtn" type="button">结构自检</button>
+          </div>
         </div>
 
-        <label style="display:flex;align-items:center;gap:8px;margin:10px 4px;font-size:12px;color:#555">
-          倍速
-          <select id="cxRate" style="flex:1;padding:4px 6px;border-radius:6px;border:1px solid #ccd">
-            <option value="1">1.0x</option>
-            <option value="1.25">1.25x</option>
-            <option value="1.5">1.5x</option>
-            <option value="2" selected>2.0x</option>
-            <option value="2.5">2.5x</option>
-            <option value="3">3.0x</option>
-            <option value="4">4.0x</option>
-          </select>
-        </label>
+        <!-- 实时状态条 -->
+        <div id="cxInfo" class="cx-telemetry"></div>
+      </section>
 
-        <label style="display:flex;align-items:center;gap:8px;margin:6px 4px;font-size:12px;color:#555">
-          <input id="cxSeekTail" type="checkbox">
-          跳到最后一段（快速完成）
-        </label>
-        <label style="display:flex;align-items:center;gap:8px;margin:6px 4px;font-size:12px;color:#555">
-          <input id="cxAutoNext" type="checkbox" checked>
-          播完自动切下一任务点
-        </label>
-
-        <div id="cxInfo" style="font-size:12px;color:#60758d;margin:8px 4px;line-height:1.6"></div>
-      </div>
-
-      <!-- 统计卡片 -->
-      <div class="stats-grid">
-        <div class="stat-card">
-          <span class="stat-value" id="questionCount">0</span>
-          <span class="stat-label">题组 · 0 个空位</span>
+      <!-- 进度概览 -->
+      <section class="stats-wrap" aria-label="作答统计">
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-value" id="questionCount">0</span>
+            <span class="stat-label">题组 · 0 个空位</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-value" id="answeredCount">0</span>
+            <span class="stat-label">已填写 · 0 个空位</span>
+          </div>
         </div>
-        <div class="stat-card">
-          <span class="stat-value" id="answeredCount">0</span>
-          <span class="stat-label">已填写 · 0 个空位</span>
+        <div class="summary-bar">
+          <span id="submittedSummary">已确认提交 0 组</span>
+          <span class="skip-summary platform-course-controls">已跳过 <strong id="skippedCount">0</strong> 页</span>
         </div>
-      </div>
-      <div id="submittedSummary" style="font-size:12px;color:#60758d;margin:8px">已确认提交 0 组</div>
+      </section>
 
-      <div class="skip-summary platform-course-controls">已跳过 <strong id="skippedCount">0</strong> 页 · 跳过不计为完成</div>
-      <!-- 操作区 -->
-      <div class="steps-area platform-course-controls">
+      <!-- U校园 / WE Learn 专属操作区 -->
+      <section class="steps-area platform-course-controls" aria-label="课程操作">
         <div class="action-row">
-          <button class="btn btn-primary btn-lg" id="startBtn">
-            <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+          <button class="btn btn-primary btn-lg" id="startBtn" type="button">
+            <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <polygon points="10,8.5 16,12 10,15.5" fill="currentColor" stroke="none"/>
+            </svg>
             <span id="startBtnText">自动答题</span>
           </button>
         </div>
-        <label style="display:flex;align-items:center;gap:8px;margin:10px 4px;font-size:12px;color:#555">
-          <input id="autoContinue" type="checkbox" checked>
-          自动翻到下一页（U校园 / WE Learn）
-        </label>
-      </div>
 
-      <label class="glass-switch-row platform-course-controls">
-        <span><strong>一键跳过</strong><small>无法完成的页面记录后继续；两站共用</small></span>
-        <input id="skipUnfinished" type="checkbox" role="switch" aria-label="一键跳过未完成页面">
-      </label>
-      <details class="usage-help">
-        <summary>使用提示</summary>
-        <div>
-          <p>先在右上角配置模型，再打开具体课件页面开始操作。</p>
-          <p>已填写、已提交和答对是不同状态；跳过的页面需要单独检查。</p>
-          <p>学习通请先核对内容，再确认提交。API 密钥仅在本机设置中填写。</p>
-        </div>
-      </details>
-      <!-- 简要日志区域 -->
-      <div class="log-section">
+        <label class="glass-switch-row">
+          <span>
+            <strong>自动翻到下一页</strong>
+            <small>U校园 / WE Learn 完成后自动续进</small>
+          </span>
+          <input id="autoContinue" class="glass-toggle" type="checkbox" role="switch" checked>
+        </label>
+
+        <label class="glass-switch-row">
+          <span>
+            <strong>一键跳过未完成页</strong>
+            <small>无法完成的页面记录后继续；两站共用</small>
+          </span>
+          <input id="skipUnfinished" class="glass-toggle" type="checkbox" role="switch" aria-label="一键跳过未完成页面">
+        </label>
+      </section>
+
+      <!-- 运行日志 -->
+      <section class="log-section" aria-label="运行日志">
         <div class="section-header">
           <span>运行日志</span>
-          <button class="btn-text" id="clearLog">清空</button>
+          <button class="btn-text" id="clearLog" type="button">清空</button>
         </div>
         <div class="log-container" id="logContent">
           <div class="log-item log-info">
             <span class="log-time">--:--</span>
-            <span class="log-msg">准备就绪，点击按钮开始自动答题</span>
+            <span class="log-msg">准备就绪，打开学习页或作业页即可开始</span>
           </div>
         </div>
-      </div>
+      </section>
+
+      <!-- 折叠使用提示 -->
+      <details class="usage-help">
+        <summary>使用提示</summary>
+        <div>
+          <p>先在右上角配置模型密钥（支持 DeepSeek V4.1 Flash），再进入学习页或作业页操作。</p>
+          <p>已填写、已提交与答对为不同状态；学习通答题完成后请先核对，再点「确认提交」。</p>
+        </div>
+      </details>
     </main>
 
     <!-- 设置浮层 (Modal) -->
@@ -148,17 +247,17 @@
       <div class="modal-backdrop" id="closeSettingsBackdrop"></div>
       <div class="modal-content">
         <div class="modal-header">
-          <h3>AI模型管理</h3>
+          <h3>AI 模型管理</h3>
           <button class="icon-btn" id="closeSettingsBtn" aria-label="关闭模型管理">
-            <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
         <div class="modal-body">
           <div class="model-list" id="modelList"></div>
-          <button class="btn btn-outline btn-block" id="testModelBtn">测试当前配置（一次简短请求）</button>
-          <div id="modelTestStatus" style="margin:8px 0;overflow-wrap:anywhere" aria-live="polite"></div>
-          <button class="btn btn-outline btn-block" id="addModelBtn">
-            <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
+          <button class="btn btn-outline btn-block" id="testModelBtn" type="button">测试当前配置</button>
+          <div id="modelTestStatus" class="model-test-status" aria-live="polite"></div>
+          <button class="btn btn-primary btn-block" id="addModelBtn" type="button">
+            <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
             <span>添加自定义模型</span>
           </button>
         </div>
@@ -172,39 +271,38 @@
         <div class="modal-header">
           <h3 id="editModalTitle">添加模型</h3>
           <button class="icon-btn" id="closeEditBtn" aria-label="关闭模型编辑">
-            <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
         <div class="modal-body">
           <div class="form-group">
             <label for="editName">模型名称</label>
-            <input type="text" id="editName" placeholder="我的模型">
+            <input type="text" id="editName" placeholder="例如 DeepSeek V4.1 Flash">
           </div>
           <div class="form-group">
             <label for="editBaseUrl">Base URL</label>
-            <input type="text" id="editBaseUrl" placeholder="https://api.openai.com/v1">
+            <input type="text" id="editBaseUrl" placeholder="https://api.deepseek.com">
           </div>
           <div class="form-group">
             <label for="editApiKey">API Key</label>
             <div class="input-wrapper">
               <input type="password" id="editApiKey" placeholder="sk-...">
-              <button class="toggle-visibility" id="toggleEditApiKey" aria-label="显示或隐藏密钥">
-                <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+              <button class="toggle-visibility" id="toggleEditApiKey" type="button" aria-label="显示或隐藏密钥">
+                <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
               </button>
             </div>
           </div>
           <div class="form-group">
-            <label for="editModel">模型ID</label>
-            <input type="text" id="editModel" placeholder="gpt-4o-mini">
+            <label for="editModel">模型 ID</label>
+            <input type="text" id="editModel" placeholder="deepseek-flash">
           </div>
           <div class="config-status" id="editStatus"></div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-primary btn-block" id="saveModelBtn">保存并使用</button>
+          <button class="btn btn-primary btn-block" id="saveModelBtn" type="button">保存并使用</button>
         </div>
       </div>
     </div>
-
   </div>
   <script src="popup.js"></script>
   <script src="platform-ui.js"></script>

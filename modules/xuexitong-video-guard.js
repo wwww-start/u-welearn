@@ -16,7 +16,7 @@
   "use strict";
 
   // 只在播放器页生效
-  if (location.pathname !== "/ananas/modules/video/index.html") return;
+  if (!/^\/ananas\/modules\/video\//.test(location.pathname)) return;
 
   // 防止重复注入（同一 frame 内 manifest 与手动注入可能叠加）
   if (window.__CX_VIDEO_GUARD__) return;

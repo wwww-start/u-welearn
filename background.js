@@ -144,7 +144,8 @@ async function callAI(config, prompt, mode, imageDataUrl, maxTokens) {
       ]
     : prompt;
 
-  const response = await fetch(url, {
+  const effectiveMaxTokens = Math.max(512, Number(maxTokens) || 8192);
+  const doFetch = (tok) => fetch(url, {
     method: 'POST',
     signal: AbortSignal.timeout(90000),
     headers: {
@@ -159,14 +160,25 @@ async function callAI(config, prompt, mode, imageDataUrl, maxTokens) {
       ],
       // deepseek-flash 是推理模型：推理 token 也计入 max_tokens。
       // 2000 会被推理吃光，content 返回空串（finish_reason=length）。
-      max_tokens: Math.max(512, Number(maxTokens) || 8192),
+      max_tokens: tok,
     }),
   });
+
+  let response = await doFetch(effectiveMaxTokens);
 
   if (!response.ok) {
     if (response.status === 401) throw new Error('API请求失败 (401)：当前 API 地址拒绝了此密钥。请在扩展设置中检查地址与密钥是否配套，保存有效密钥后再试；重试和翻页不会修复认证。');
     const errorText = await response.text();
-    throw new Error('API请求失败 (' + response.status + '): ' + errorText.substring(0, 200));
+    // 某些网关/模型上限为 8192，放大预算重试时若触发 400 max_tokens 则回退到 8192
+    if (response.status === 400 && effectiveMaxTokens > 8192 && /max_tokens/i.test(errorText)) {
+      response = await doFetch(8192);
+      if (!response.ok) {
+        const err2 = await response.text();
+        throw new Error('API请求失败 (' + response.status + '): ' + err2.substring(0, 200));
+      }
+    } else {
+      throw new Error('API请求失败 (' + response.status + '): ' + errorText.substring(0, 200));
+    }
   }
 
   const data = await response.json();

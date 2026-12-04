@@ -482,7 +482,8 @@ async function routeCXAnswer(tab) {
   setRunningState(true);
   addLog('info', '学习通：开始处理当前页 ' + scan.data.count + ' 道题；完成后请核对并手动提交。');
   try {
-    const result = await sendAnswerMessage(tab.id, action, {options: {}});
+    const overwrite = !!document.getElementById("cxOverwrite")?.checked;
+    const result = await sendAnswerMessage(tab.id, action, {options: {overwrite}});
     if (!result?.success) {
       addLog('error', '学习通：' + (result?.error || '页面连接中断，请刷新后重试'));
     } else {
@@ -735,35 +736,41 @@ async function ensureCXInjected(tabId) {
 }
 
 async function initCXPanel() {
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  const tab = tabs[0];
-  if (!tab || tab.id == null) return;
-
-  cxTabId = tab.id;
-
-  // 不依赖 tab.url：本扩展未申请 "tabs" 权限时 url 可能为空。
-  // 先探测 content script，不通就补注入一次，再探测。
-  let probe = await cxSend("cxStatus");
-  if (!probe || !probe.success) {
-    const injected = await ensureCXInjected(tab.id);
-    if (injected) probe = await cxSend("cxStatus");
-  }
-  if (!probe || !probe.success) {
-    cxTabId = null;
-    console.warn("[学习通] content script 未响应：确认当前标签是学习通页面");
-    return;
-  }
-
   const panel = document.getElementById("cxPanel");
   if (!panel) return;
-  panel.style.display = "block";
 
   const pageTypeEl = document.getElementById("cxPageType");
   const infoEl = document.getElementById("cxInfo");
+  const tabsWrap = panel.querySelector(".cx-tabs");
+  const tabBtns = [...panel.querySelectorAll("[data-cx-tab]")];
+  const tabPanes = [...panel.querySelectorAll("[data-cx-pane]")];
+  let userPickedTab = false;
+
+  function setCXTab(name, byUser) {
+    if (byUser) userPickedTab = true;
+    const target = name === "answer" ? "answer" : "video";
+    if (tabsWrap) tabsWrap.dataset.activeTab = target;
+    for (const btn of tabBtns) {
+      const active = btn.dataset.cxTab === target;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    }
+    for (const pane of tabPanes) {
+      const active = pane.dataset.cxPane === target;
+      pane.classList.toggle("is-active", active);
+      pane.hidden = !active;
+    }
+  }
+
+  tabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => setCXTab(btn.dataset.cxTab, true));
+  });
 
   const PAGE_LABEL = {
     video: "播放器页",
     study: "学习页",
+    space: "个人空间",
+    "course-home": "课程首页",
     work: "作业作答页",
     "work-list": "作业列表",
     exam: "考试作答页",
@@ -772,7 +779,37 @@ async function initCXPanel() {
     other: "其他页面",
   };
 
+  async function syncActiveCXTab() {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs[0];
+    if (!tab || tab.id == null) {
+      cxTabId = null;
+      panel.style.display = "none";
+      return false;
+    }
+    cxTabId = tab.id;
+    let probe = await cxSend("cxStatus");
+    if (!probe || !probe.success) {
+      const injected = await ensureCXInjected(tab.id);
+      if (injected) probe = await cxSend("cxStatus");
+    }
+    if (!probe || !probe.success) {
+      cxTabId = null;
+      panel.style.display = "none";
+      return false;
+    }
+    panel.style.display = "flex";
+    return true;
+  }
+
   async function refresh() {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const activeTab = tabs[0];
+    if (activeTab && activeTab.id != null && activeTab.id !== cxTabId) {
+      const ok = await syncActiveCXTab();
+      if (!ok) return;
+    }
+    if (cxTabId == null) return;
     const res = await cxSend("cxStatus");
     if (!res || !res.success) {
       if (pageTypeEl) pageTypeEl.textContent = "未连接（刷新页面后重试）";
@@ -780,6 +817,14 @@ async function initCXPanel() {
     }
     const d = res.data;
     if (pageTypeEl) pageTypeEl.textContent = PAGE_LABEL[d.pageType] || d.pageType;
+
+    // 未手动切换时，按当前页面/任务点自动切到对应助手标签
+    if (!userPickedTab) {
+      const isAnswerContext =
+        d.pageType === "work" || d.pageType === "exam" || d.pageType === "exam-preview" ||
+        d.pageType === "paper-review" || d.moduleType === "work" || d.moduleType === "worknew";
+      setCXTab(isAnswerContext ? "answer" : "video", false);
+    }
 
     const lines = [];
     lines.push("课程 " + (d.params.courseId || "-") + " · 班级 " + (d.params.clazzId || "-"));
@@ -849,15 +894,30 @@ async function initCXPanel() {
 
   document.getElementById("cxAnswerBtn")?.addEventListener("click", async () => {
     addLog("info", "学习通：开始答题…");
-    const r = await cxSend("cxStartAnswer", { options: {} });
+    // 默认不覆盖已有作答：学习通的选项点击是开关，对着已选中的选项再点一次就是取消，
+    // 这正是"选了以后又被清除"的直接原因。需要重答时由用户显式勾选。
+    const overwrite = !!document.getElementById("cxOverwrite")?.checked;
+    const r = await cxSend("cxStartAnswer", { options: { overwrite } });
     if (r?.success) {
       const s = r.data?.stats || {};
       if (!s.total) {
-        addLog("warning", "学习通：本页识别到 0 道题 —— 检查是否在作答页（预览/回顾页不能作答）");
+        addLog("warning", "学习通：本页识别到 0 道题 —— 检查是否在作答页（预览/回顾页不能作答）");
+
         if (r.data && r.data.hint) addLog("warning", "  " + r.data.hint);
       } else {
-        addLog("info", "学习通答题完成：已答 " + (s.answered || 0) + "，失败 " + (s.failed || 0));
+        addLog("info", "学习通答题完成：已答 " + (s.answered || 0) +
+          "，失败 " + (s.failed || 0) +
+          (s.alreadyAnswered ? "，已有作答跳过 " + s.alreadyAnswered : "") +
+          (overwrite ? "（已开启重答）" : ""));
+
         applyCXStats(s, 0);
+
+        const v = r.data?.verify;
+        if (v && v.total) {
+          addLog(v.unansweredCount ? "warning" : "success",
+            "  回读页面：" + (v.total - v.unansweredCount) + "/" + v.total + " 题已写入" +
+            (v.unansweredCount ? "，还差 " + v.unansweredCount + " 题" : ""));
+        }
 
         if (r.data && r.data.hint) addLog("warning", "  " + r.data.hint);
       }
@@ -881,13 +941,30 @@ async function initCXPanel() {
     addLog("info", "命中元素：" + Object.entries(d.counts).map(([k, v]) => k + "=" + v).join(" · "));
   });
 
-  document.getElementById("cxStopBtn")?.addEventListener("click", async () => {
+  const handleCXStop = async () => {
     await cxSend("cxStop");
     addLog("info", "学习通：已发送停止指令");
     refresh();
+  };
+  document.getElementById("cxStopBtn")?.addEventListener("click", handleCXStop);
+  document.getElementById("cxStopBtnAlt")?.addEventListener("click", handleCXStop);
+
+  // 监听标签切换与页面跳转（从个人空间点课程常开新标签页，侧边栏必须实时跟随）
+  chrome.tabs.onActivated?.addListener(() => {
+    syncActiveCXTab().then((ok) => { if (ok) refresh(); });
+  });
+  chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
+    if (tab && tab.active && (change.url || change.status === "complete")) {
+      syncActiveCXTab().then((ok) => { if (ok) refresh(); });
+    }
+  });
+  window.addEventListener("focus", () => {
+    syncActiveCXTab().then((ok) => { if (ok) refresh(); });
   });
 
-  await refresh();
+  if (await syncActiveCXTab()) {
+    await refresh();
+  }
   setInterval(refresh, 3000);
 }
 /* ---- 学习通：核对 / 手动提交 ---- */

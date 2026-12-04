@@ -28,17 +28,19 @@
 
   function detectSite() {
     const h = location.hostname;
-    if (/(^|\.)chaoxing\.com$/.test(h) || /(^|\.)xuexitong\.com$/.test(h)) return SITE.CHAOXING;
+    if (/(^|\.)(chaoxing\.com|xuexitong\.com|chaoxing\.cn|cxfanya\.com)$/i.test(h)) return SITE.CHAOXING;
     return SITE.UNKNOWN;
   }
 
   /** 页面类型判定 */
   function detectPageType() {
     const p = location.pathname;
-    const s = location.search;
+    const h = location.hostname;
 
     if (/\/ananas\/modules\/video\//.test(p)) return "video";
     if (/\/mycourse\/studentstudy/.test(p)) return "study";
+    if (/\/mooc2-ans\/mycourse\/stu/.test(p) || /\/mycourse\/studentcourse/.test(p)) return "course-home";
+    if (/^i\.chaoxing\.com$/i.test(h) || /^\/base(\/|$)/.test(p)) return "space";
     if (/\/mooc2\/work\/dowork/.test(p)) return "work";
     // 旧版作业 / 章节练习作答页
     if (/\/work\/doHomeWorkNew/.test(p)) return "work";
@@ -242,8 +244,11 @@
 
   /** 已有答案（回顾态 / 新版隐藏 input） */
   function readAnswers(li) {
-    // 新版：答案存在隐藏 input
-    const hidden = li.querySelector('input[id^="answer"], input[name^="answer"]');
+    // 新版：答案存在隐藏 input（必须排除 answertype<qid> 等元信息隐藏域，否则会把未答题误判为已答）
+    const hidden = li.querySelector(
+      'input[id^="answer"]:not([id^="answertype"]):not([id^="answercheck"]):not([id^="answerId"]):not([id^="answerid"]), ' +
+      'input[name^="answer"]:not([name^="answertype"]):not([name^="answercheck"]):not([name^="answerId"]):not([name^="answerid"])'
+    );
     if (hidden) {
       return {
         mine: clean(hidden.value),
@@ -361,6 +366,143 @@
     return { x, y, width: r.width, height: r.height };
   }
 
+  /**
+   * 找顶层窗口里真正可纵向滚动的容器（学习通 studentstudy 顶层是 .left / .main / scrollingElement，
+   * 而嵌套的 #iframe / work / #frame_content 全是 scrolling="no" 撑满 4000px+）。
+   */
+  function findTopScrollers() {
+    const out = [];
+    const seen = new Set();
+    const add = (el) => {
+      if (!el || seen.has(el)) return;
+      try {
+        const sh = el.scrollHeight || 0;
+        const ch = el.clientHeight || 0;
+        if (sh > ch + 20) {
+          seen.add(el);
+          out.push(el);
+        }
+      } catch (_) {}
+    };
+    try {
+      for (const sel of [".left", ".main", ".course_main", "#mainid", ".fanyaMarking", ".content"]) {
+        document.querySelectorAll(sel).forEach(add);
+      }
+      // 从 #iframe 向上找所有祖先可滚动容器
+      let cur = document.getElementById("iframe");
+      while (cur && cur.parentElement) {
+        cur = cur.parentElement;
+        add(cur);
+      }
+      add(document.scrollingElement || document.documentElement);
+      add(document.body);
+    } catch (_) {}
+    return out;
+  }
+
+  /**
+   * 跨多层 scrolling="no" iframe 精确把题目滚进顶层视口。
+   * 解决旧版只调 scrollIntoView 导致 4121px iframe 滚到正中间、首尾题目永远在视口外漏题的问题。
+   */
+  function scrollToQuestion(node, doc, opts) {
+    if (!node) return;
+    const o = opts || {};
+    const topMargin = o.topMargin != null ? o.topMargin : 56;
+    const behavior = o.smooth ? "smooth" : "auto";
+
+    // 1) 先尝试在题目所在文档及可滚动祖先 iframe 内滚动（若该层本身允许滚动）
+    try {
+      const ownDoc = doc || node.ownerDocument || document;
+      if (ownDoc && ownDoc !== document && ownDoc.scrollingElement &&
+          ownDoc.scrollingElement.scrollHeight > ownDoc.scrollingElement.clientHeight + 20) {
+        node.scrollIntoView({ block: "center", behavior });
+      }
+    } catch (_) {}
+
+    // 2) 用顶层绝对坐标精确调整顶层真实滚动容器
+    try {
+      const r = absoluteRect(node);
+      const delta = r.y - topMargin;
+      if (Math.abs(delta) > 6) {
+        const scrollers = findTopScrollers();
+        let moved = false;
+        for (const sc of scrollers) {
+          const before = sc.scrollTop || 0;
+          const maxScroll = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+          const target = Math.max(0, Math.min(maxScroll, before + delta));
+          if (Math.abs(target - before) < 2) continue;
+          try {
+            if (typeof sc.scrollTo === "function") {
+              sc.scrollTo({ top: target, behavior });
+            } else {
+              sc.scrollTop = target;
+            }
+          } catch (_) {
+            sc.scrollTop = target;
+          }
+          moved = true;
+          break;
+        }
+        if (!moved && typeof window.scrollBy === "function") {
+          try { window.scrollBy({ top: delta, behavior }); } catch (_) { window.scrollBy(0, delta); }
+        }
+      }
+    } catch (_) {
+      try { node.scrollIntoView({ block: "center", behavior }); } catch (_) {}
+    }
+  }
+
+  /**
+   * 给当前题目套上 U校园同款「冰蓝液态玻璃高亮框」+ 状态角标（支持跨 4 层 iframe 注入到题目所在文档）。
+   * state: "active"（作答中） | "done"（已填写） | "error"（未填需核对） | "clear"（清除）
+   */
+  function ensureHighlightStyle(doc) {
+    if (!doc || !doc.head) return;
+    try {
+      if (doc.getElementById("cx-q-highlight-style")) return;
+      const style = doc.createElement("style");
+      style.id = "cx-q-highlight-style";
+      style.textContent = [
+        "@keyframes cxGlassPulse{0%,100%{box-shadow:0 0 0 3px rgba(15,106,224,.22),0 8px 24px rgba(15,106,224,.16)}50%{box-shadow:0 0 0 5px rgba(94,178,255,.32),0 10px 28px rgba(15,106,224,.24)}}",
+        ".cx-q-box{position:relative!important;border-radius:12px!important;transition:outline-color .22s ease,box-shadow .22s ease,background-color .22s ease!important}",
+        ".cx-q-active{outline:2.5px solid #0f6ae0!important;outline-offset:4px!important;background-color:rgba(15,106,224,.035)!important;animation:cxGlassPulse 1.8s ease-in-out infinite!important}",
+        ".cx-q-done{outline:2px solid #16a34a!important;outline-offset:3px!important;box-shadow:0 4px 16px rgba(22,163,74,.12)!important}",
+        ".cx-q-error{outline:2px solid #dc2626!important;outline-offset:3px!important;background-color:rgba(220,38,38,.03)!important;box-shadow:0 4px 16px rgba(220,38,38,.14)!important}",
+        ".cx-q-badge{position:absolute;top:6px;right:8px;z-index:99;padding:2px 9px;border-radius:999px;font:600 11px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;pointer-events:none;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}",
+        ".cx-q-badge-active{background:rgba(15,106,224,.9);color:#fff;box-shadow:0 3px 10px rgba(15,106,224,.28)}",
+        ".cx-q-badge-done{background:rgba(22,163,74,.9);color:#fff;box-shadow:0 3px 10px rgba(22,163,74,.24)}",
+        ".cx-q-badge-error{background:rgba(220,38,38,.92);color:#fff;box-shadow:0 3px 10px rgba(220,38,38,.26)}",
+      ].join("");
+      doc.head.appendChild(style);
+    } catch (_) {}
+  }
+
+  function markQuestion(node, state, label) {
+    if (!node || !node.classList) return;
+    try {
+      const doc = node.ownerDocument || document;
+      ensureHighlightStyle(doc);
+      node.classList.remove("cx-q-active", "cx-q-done", "cx-q-error");
+      let badge = node.querySelector ? node.querySelector(":scope > .cx-q-badge") : null;
+      if (state === "clear") {
+        node.classList.remove("cx-q-box");
+        if (badge) badge.remove();
+        return;
+      }
+      node.classList.add("cx-q-box", "cx-q-" + state);
+      const text = label || (state === "active" ? "AI 作答中…" : state === "done" ? "✓ 已填写" : "! 需核对");
+      if (!badge && doc && doc.createElement) {
+        badge = doc.createElement("span");
+        badge.className = "cx-q-badge";
+        node.appendChild(badge);
+      }
+      if (badge) {
+        badge.className = "cx-q-badge cx-q-badge-" + state;
+        badge.textContent = text;
+      }
+    } catch (_) {}
+  }
+
   /** 摘要（供 UI 展示，避免把 DOM 节点传出） */
   function summarize(questions) {
     return questions.map((q) => ({
@@ -421,6 +563,9 @@
     extractQuestions,
     extractQuestionsDeep,
     absoluteRect,
+    findTopScrollers,
+    scrollToQuestion,
+    markQuestion,
     readQuestion,
     summarize,
     readTaskTabs,
