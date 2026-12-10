@@ -1,0 +1,73 @@
+{
+  "siteId": "tencentarena",
+  "siteName": "腾讯开悟教学平台",
+  "urlPatterns": [
+    "*://tencentarena.com/*",
+    "*://*.tencentarena.com/*"
+  ],
+  "urlRegex": "^https?://([^/]*\\.)?tencentarena\\.com/",
+  "version": "1.0.0",
+  "createdAt": "2026-12-09",
+  "lastUpdated": "2026-12-09",
+  "description": "腾讯开悟教学平台（React + Ant Design + TCPlayer）：支持 MOOC 视频倍速播放、防卡顿续播与自动切换下一课，以及作业页 AI 智能答题（冰蓝高亮框定位、二轮防漏补答、默认不自动提交）。",
+  "selectors": {
+    "catalog": {
+      "container": ".ant-scroll-bar.flex-1",
+      "chapterBlock": ".collapse___SvSQ2, [class*='collapse___']",
+      "lessonItem": ".lessonItem___IADyy, [class*='lessonItem___']",
+      "lessonTitle": ".lessonTitle___L0KN4, [class*='lessonTitle___']",
+      "fileTypes": ".fileTypes___EYph4, [class*='fileTypes___']",
+      "homeworkBadge": ".task___hOB8q, [class*='task___']"
+    },
+    "lessonNav": {
+      "menuWrapper": "ul.kw5s-course-menu-wrapper",
+      "menuItem": "li.ant-menu-item",
+      "activeMenuItem": "li.ant-menu-item-selected",
+      "prevButton": ".previous___cr4zm, [class*='previous___']",
+      "lessonTitle": ".lessonSelect___Z9hgf, [class*='lessonSelect___']",
+      "nextButton": ".next___gZscS, [class*='next___']"
+    },
+    "video": {
+      "playerContainer": ".tcplayer.video-js",
+      "element": "video.vjs-tech, video",
+      "bigPlayButton": "button.vjs-big-play-button"
+    },
+    "questionContainer": ".kw5s-subject-content",
+    "questionItem": ".kw5s-subject-content-card",
+    "questionTypes": {
+      "serial": ".kw5s-subject-content-title-serial",
+      "title": ".kw5s-subject-content-title-box",
+      "typeHint": ".kw5s-subject-content-title-type .ant-tag",
+      "single_choice": {
+        "group": ".ant-radio-group",
+        "options": "label.ant-radio-wrapper",
+        "input": "input.ant-radio-input[type=\"radio\"]"
+      },
+      "multiple": {
+        "group": ".ant-checkbox-group",
+        "options": "label.ant-checkbox-wrapper",
+        "input": "input.ant-checkbox-input[type=\"checkbox\"]"
+      },
+      "fill_blank": {
+        "inputs": "textarea, input[type=\"text\"], [contenteditable=\"true\"]"
+      }
+    },
+    "submit": {
+      "button": ".submitFooter___znD7s button.ant-btn-primary, [class*='submitFooter'] button.ant-btn-primary",
+      "hint": ".submitHint___XvKbY, [class*='submitHint']"
+    }
+  },
+  "features": {
+    "isSPA": true,
+    "useIframe": false,
+    "fontObfuscated": false,
+    "autoScrollSupport": true,
+    "singleSubmissionOnly": true
+  },
+  "modules": {
+    "pageModel": "modules/kaiwu-page-model.js",
+    "video": "modules/kaiwu-video.js",
+    "answer": "modules/kaiwu-answer.js",
+    "entry": "modules/kaiwu-entry.js"
+  }
+}

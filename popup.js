@@ -673,10 +673,11 @@ chrome.runtime.onMessage.addListener((message) => {
  * ============================================================ */
 
 let cxTabId = null;
+let cxPlatformLabel = "学习通";
 
 /**
- * 学习通面板的顶部统计：题数 / 已填写 / 提交状态
- * U校园那套 label 是「题组·N 个空位」，学习通场景要换成「识别题目 / 已填写」。
+ * 学习通 / 腾讯开悟面板的顶部统计：题数 / 已填写 / 提交状态
+ * U校园那套 label 是「题组·N 个空位」，这里统一换成「识别题目 / 已填写」。
  */
 function applyCXStats(stats, fallbackTotal) {
   const total = Number(stats && stats.total ? stats.total : (fallbackTotal || 0));
@@ -691,8 +692,8 @@ function applyCXStats(stats, fallbackTotal) {
     const sub = document.getElementById("submittedSummary");
     if (sub) {
       sub.textContent = (stats && stats.submitted)
-        ? "学习通：已提交 " + stats.submitted + " 组"
-        : "学习通：待核对，未自动提交";
+        ? cxPlatformLabel + "：已提交 " + stats.submitted + " 组"
+        : cxPlatformLabel + "：待核对，未自动提交";
     }
   } catch (_) {}
 }
@@ -720,17 +721,34 @@ const CX_SCRIPTS = [
   "modules/xuexitong-entry.js",
 ];
 
+const KAIWU_SCRIPTS = [
+  "modules/kaiwu-page-model.js",
+  "modules/kaiwu-video.js",
+  "modules/kaiwu-answer.js",
+  "modules/kaiwu-entry.js",
+];
+
+function isTencentArenaUrl(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === "tencentarena.com" || h.endsWith(".tencentarena.com");
+  } catch (_) {
+    return false;
+  }
+}
+
 // 重新加载扩展后，已打开的标签页不会自动注入 content script，
 // 这里按需补注入一次，避免用户必须手动刷新。
-async function ensureCXInjected(tabId) {
+async function ensureCXInjected(tabId, tabUrl) {
   try {
+    const files = isTencentArenaUrl(tabUrl) ? KAIWU_SCRIPTS : CX_SCRIPTS;
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: CX_SCRIPTS,
+      files,
     });
     return true;
   } catch (e) {
-    console.warn("[学习通] 补注入失败：", e.message);
+    console.warn("[侧边栏工作台] 补注入失败：", e.message);
     return false;
   }
 }
@@ -739,6 +757,7 @@ async function initCXPanel() {
   const panel = document.getElementById("cxPanel");
   if (!panel) return;
 
+  const platformTagEl = document.getElementById("cxPlatformTag");
   const pageTypeEl = document.getElementById("cxPageType");
   const infoEl = document.getElementById("cxInfo");
   const tabsWrap = panel.querySelector(".cx-tabs");
@@ -767,6 +786,8 @@ async function initCXPanel() {
   });
 
   const PAGE_LABEL = {
+    catalog: "课程目录",
+    courseware: "课件页",
     video: "播放器页",
     study: "学习页",
     space: "个人空间",
@@ -790,7 +811,7 @@ async function initCXPanel() {
     cxTabId = tab.id;
     let probe = await cxSend("cxStatus");
     if (!probe || !probe.success) {
-      const injected = await ensureCXInjected(tab.id);
+      const injected = await ensureCXInjected(tab.id, tab.url);
       if (injected) probe = await cxSend("cxStatus");
     }
     if (!probe || !probe.success) {
@@ -816,6 +837,8 @@ async function initCXPanel() {
       return;
     }
     const d = res.data;
+    cxPlatformLabel = d.platformLabel || (d.site === "tencentarena" ? "腾讯开悟" : "学习通");
+    if (platformTagEl) platformTagEl.textContent = cxPlatformLabel;
     if (pageTypeEl) pageTypeEl.textContent = PAGE_LABEL[d.pageType] || d.pageType;
 
     // 未手动切换时，按当前页面/任务点自动切到对应助手标签
@@ -827,7 +850,15 @@ async function initCXPanel() {
     }
 
     const lines = [];
-    lines.push("课程 " + (d.params.courseId || "-") + " · 班级 " + (d.params.clazzId || "-"));
+    if (d.site === "tencentarena") {
+      if (d.lessonTitle) {
+        lines.push("课节：" + d.lessonTitle);
+      } else {
+        lines.push("课程 " + (d.params?.courseId || "-") + " · 课节 " + (d.params?.lessonId || "目录"));
+      }
+    } else {
+      lines.push("课程 " + (d.params.courseId || "-") + " · 班级 " + (d.params.clazzId || "-"));
+    }
 
     // 当前任务点类型
     const TYPE_LABEL = {
@@ -852,7 +883,9 @@ async function initCXPanel() {
       } else if (d.pageType === "video") {
         lines.push("视频：等待播放器加载");
       }
-      lines.push("播放器守卫：" + (d.globalGuard ? "已生效" : ((d.video && d.video.video) ? "未生效（刷新页面重试）" : "不适用（当前页无播放器）")));
+      if (d.site !== "tencentarena") {
+        lines.push("播放器守卫：" + (d.globalGuard ? "已生效" : ((d.video && d.video.video) ? "未生效（刷新页面重试）" : "不适用（当前页无播放器）")));
+      }
       if (d.video.running) lines.push("刷课状态：运行中");
     }
     if (d.answer && d.answer.stats && d.answer.stats.total) {
@@ -884,28 +917,32 @@ async function initCXPanel() {
     const opts = videoOptions();
     const r = await cxSend("cxStartVideo", { options: opts });
     if (r?.success) {
-      addLog("info", "学习通：刷视频已启动（" + opts.rate + "x" +
+      addLog("info", cxPlatformLabel + "：刷视频已启动（" + opts.rate + "x" +
         (opts.autoAnswer ? "，自动答题并提交" : "，只刷视频（跳过答题/PPT等）") + "）");
     } else {
-      addLog("error", "学习通：刷视频启动失败（页面未就绪）");
+      addLog("error", cxPlatformLabel + "：刷视频启动失败（页面未就绪）");
     }
     refresh();
   });
 
   document.getElementById("cxAnswerBtn")?.addEventListener("click", async () => {
-    addLog("info", "学习通：开始答题…");
-    // 默认不覆盖已有作答：学习通的选项点击是开关，对着已选中的选项再点一次就是取消，
-    // 这正是"选了以后又被清除"的直接原因。需要重答时由用户显式勾选。
+    addLog("info", cxPlatformLabel + "：开始答题…");
+    // 默认不覆盖已有作答：选项点击可能是开关，对着已选中的选项再点一次就是取消。
+    // 需要重答时由用户显式勾选。
     const overwrite = !!document.getElementById("cxOverwrite")?.checked;
     const r = await cxSend("cxStartAnswer", { options: { overwrite } });
     if (r?.success) {
       const s = r.data?.stats || {};
       if (!s.total) {
-        addLog("warning", "学习通：本页识别到 0 道题 —— 检查是否在作答页（预览/回顾页不能作答）");
+        addLog("warning", cxPlatformLabel + "：本页识别到 0 道题 —— 检查是否在作答页（预览/回顾页不能作答）");
+
+        if (r.data?.submitted || s.submitted) {
+          addLog("success", "  " + cxPlatformLabel + "：作业已自动提交");
+        }
 
         if (r.data && r.data.hint) addLog("warning", "  " + r.data.hint);
       } else {
-        addLog("info", "学习通答题完成：已答 " + (s.answered || 0) +
+        addLog("info", cxPlatformLabel + "答题完成：已答 " + (s.answered || 0) +
           "，失败 " + (s.failed || 0) +
           (s.alreadyAnswered ? "，已有作答跳过 " + s.alreadyAnswered : "") +
           (overwrite ? "（已开启重答）" : ""));
@@ -919,12 +956,16 @@ async function initCXPanel() {
             (v.unansweredCount ? "，还差 " + v.unansweredCount + " 题" : ""));
         }
 
+        if (r.data?.submitted || s.submitted) {
+          addLog("success", "  " + cxPlatformLabel + "：作业已自动提交");
+        }
+
         if (r.data && r.data.hint) addLog("warning", "  " + r.data.hint);
       }
       const logs = r.data?.logs || [];
       logs.slice(-6).forEach((l) => addLog(l.level === "error" ? "error" : "info", "  " + l.msg));
     } else {
-      addLog("error", "学习通：" + (r?.error || "答题未启动（页面未响应）"));
+      addLog("error", cxPlatformLabel + "：" + (r?.error || "答题未启动（页面未响应）"));
     }
     refresh();
   });
@@ -932,18 +973,18 @@ async function initCXPanel() {
   document.getElementById("cxInspectBtn")?.addEventListener("click", async () => {
     const r = await cxSend("cxInspect");
     if (!r || !r.success) {
-      addLog("error", "学习通：结构自检失败（页面未响应，刷新后重试）");
+      addLog("error", cxPlatformLabel + "：结构自检失败（页面未响应，刷新后重试）");
       return;
     }
     const d = r.data;
-    addLog("success", "学习通：结构自检已保存（chrome.storage.local → cxInspect）");
+    addLog("success", cxPlatformLabel + "：结构自检已保存（chrome.storage.local → cxInspect）");
     addLog("info", "页面：" + d.pageType + " · " + d.title);
     addLog("info", "命中元素：" + Object.entries(d.counts).map(([k, v]) => k + "=" + v).join(" · "));
   });
 
   const handleCXStop = async () => {
     await cxSend("cxStop");
-    addLog("info", "学习通：已发送停止指令");
+    addLog("info", cxPlatformLabel + "：已发送停止指令");
     refresh();
   };
   document.getElementById("cxStopBtn")?.addEventListener("click", handleCXStop);
@@ -972,14 +1013,14 @@ async function initCXPanel() {
 document.getElementById("cxVerifyBtn")?.addEventListener("click", async () => {
   const r = await cxSend("cxVerify");
   if (!r || !r.success) {
-    addLog("error", "学习通：核对失败（页面未就绪）");
+    addLog("error", cxPlatformLabel + "：核对失败（页面未就绪）");
     return;
   }
   const d = r.data;
   if (d.unansweredCount === 0) {
-    addLog("success", `学习通：共 ${d.total} 题，全部已作答`);
+    addLog("success", `${cxPlatformLabel}：共 ${d.total} 题，全部已作答`);
   } else {
-    addLog("warning", `学习通：共 ${d.total} 题，还有 ${d.unansweredCount} 题未作答`);
+    addLog("warning", `${cxPlatformLabel}：共 ${d.total} 题，还有 ${d.unansweredCount} 题未作答`);
     d.unanswered.slice(0, 8).forEach((q) => {
       addLog("warning", `  未答 #${q.index ?? q.seq + 1} [${q.type}] ${q.stem}`);
     });
@@ -987,20 +1028,22 @@ document.getElementById("cxVerifyBtn")?.addEventListener("click", async () => {
 });
 
 document.getElementById("cxSubmitBtn")?.addEventListener("click", async () => {
-  const r = await cxSend("cxVerify");
-  let tip = "";
-  if (r?.success) {
-    tip = r.data.unansweredCount > 0
-      ? `还有 ${r.data.unansweredCount} 题未作答。`
-      : `共 ${r.data.total} 题已全部作答。`;
+  if (cxPlatformLabel !== "腾讯开悟") {
+    const r = await cxSend("cxVerify");
+    let tip = "";
+    if (r?.success) {
+      tip = r.data.unansweredCount > 0
+        ? `还有 ${r.data.unansweredCount} 题未作答。`
+        : `共 ${r.data.total} 题已全部作答。`;
+    }
+    if (!confirm(`确认提交？\n\n${tip}\n\n提交后通常无法修改。`)) return;
   }
-  if (!confirm(`确认提交？\n\n${tip}\n\n提交后通常无法修改。`)) return;
 
-  addLog("info", "学习通：正在提交…");
+  addLog("info", cxPlatformLabel + "：正在提交…");
   const res = await cxSend("cxSubmit");
   if (res?.success && res.data?.submitted) {
-    addLog("success", "学习通：已提交，请在页面上确认结果");
+    addLog("success", cxPlatformLabel + "：已提交，请在页面上确认结果");
   } else {
-    addLog("error", "学习通：提交未成功（可能没找到提交按钮，请在页面上手动提交）");
+    addLog("error", cxPlatformLabel + "：提交未成功（可能没找到提交按钮，请在页面上手动提交）");
   }
 });

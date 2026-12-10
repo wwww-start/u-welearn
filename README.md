@@ -1,6 +1,6 @@
-# U校园 / WE Learn / 学习通 学习助手
+# U校园 / WE Learn / 学习通 / 腾讯开悟 学习助手
 
-浏览器扩展，支持 U校园、WE Learn 与 **学习通（超星）** 的页面识别、答案辅助填写、参考答案展示、连续翻页，以及学习通刷课与答题辅助。当前版本：**1.6.0**。
+浏览器扩展，支持 U校园、WE Learn、**学习通（超星）** 与 **腾讯开悟教学平台（`tencentarena.com`）** 的页面识别、答案辅助填写、参考答案展示、连续翻页，以及刷课与答题辅助。当前版本：**1.7.0**。
 
 > 仅供学习交流，用于研究网页结构、浏览器扩展及 AI 辅助学习。请遵守平台规则与课程要求；不应用于代考、伪造学习记录或绕过访问限制。AI 输出需要自行核对，使用者对自己的操作负责。
 
@@ -14,6 +14,23 @@
 公开版移除了旧版内置的认证签名与解密常量。仅使用现有平台会话正常返回的可读答案和已显示的批改信息；接口拒绝或仅返回加密内容时转为 AI 辅助，不保证服务端答案可用。
 
 API Key 保存在浏览器扩展设置中，请勿写入源码或提交到仓库。
+
+## 1.7.0 更新内容
+
+### 腾讯开悟教学平台（`tencentarena.com`）完整支持
+
+- **共用清透冰蓝液态玻璃工作台**：进入 `tencentarena.com` 课程/课节页后，侧边栏顶部平台标签自动切换为 **「腾讯开悟」**，支持不刷新页面按需补注入脚本，并按当前页自动切换「视频助手 / 解题助手」。
+- **MOOC 视频自动刷课（`modules/kaiwu-video.js`）**：
+  - 适配 TCPlayer / Video.js 播放器（`video.vjs-tech` + `.vjs-big-play-button`）与 React SPA 课节切换。
+  - 若当前落在「课件」页，自动切换到左侧菜单「MOOC」视频并启动倍速播放与静音防拦截兜底。
+  - 支持 `pause` 自动续播、卡顿微调 `currentTime` 恢复、播完自动点击顶部下一课，以及整页刷新后的 `kwVideoResume` 自动续跑。
+- **作业 AI 智能答题与自动提交（`modules/kaiwu-answer.js`）**：
+  - 适配 `.kw5s-subject-content-card` 题目结构（Ant Design 单选/多选/判断及填空/简答），支持扩展配置的 AI 模型（默认 DeepSeek V4.1 Flash）。
+  - 逐题平滑滚动居中并套上 **冰蓝作答框 → 绿框完成 / 红框异常**；单选/多选幂等点击、重答时精准增删勾选项；首轮结束后自动执行 **二轮防漏题补答**。
+  - 全部题目写入完毕后 **自动提交作业**（自动点击「提交作业」及确认弹窗，无需人工二次确认）；刷视频开启「自动处理测验并提交」时同样自动切到本课作业作答并提交后继续下一课。
+- **模板与回归测试**：新增 `templates/tencentarena.json` 与 `tests/kaiwu-regression.cjs`，并接入站点模板管理器。
+
+---
 
 ## 1.6.0 更新内容
 
@@ -188,6 +205,7 @@ node tests/regression.cjs
 node tests/answer-apply.cjs
 node tests/legacy-fill.cjs
 node tests/xuexitong-audit-regression.cjs
+node tests/kaiwu-regression.cjs
 node tests/background-smoke.cjs
 node tests/encrypted-heuristic.cjs
 node tests/session-api.cjs

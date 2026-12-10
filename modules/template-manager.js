@@ -8,7 +8,7 @@
     constructor() {
       this.STORAGE_KEY = "siteTemplates";
       this.STATS_KEY = "templateStats";
-      this.ALLOWED_SITE_IDS = new Set(["unipus", "welearn", "chaoxing"]);
+      this.ALLOWED_SITE_IDS = new Set(["unipus", "welearn", "chaoxing", "tencentarena"]);
       this.builtInTemplates = [];
     }
 
@@ -57,6 +57,14 @@
           this.builtInTemplates.push(chaoxingTemplate);
           window.siteMatcher.registerTemplate(chaoxingTemplate);
           console.log('[TemplateManager] 内置模板加载成功: 学习通');
+        }
+
+        // 加载腾讯开悟教学平台模板
+        const kaiwuTemplate = await this._fetchTemplate('/templates/tencentarena.json');
+        if (kaiwuTemplate) {
+          this.builtInTemplates.push(kaiwuTemplate);
+          window.siteMatcher.registerTemplate(kaiwuTemplate);
+          console.log('[TemplateManager] 内置模板加载成功: 腾讯开悟');
         }
       } catch (error) {
         console.error("[TemplateManager] 加载内置模板失败:", error);
@@ -109,7 +117,7 @@
         throw new Error("模板必须包含 siteId");
       }
       if (!this.ALLOWED_SITE_IDS.has(template.siteId)) {
-        throw new Error("仅支持 U校园、WE Learn 与 学习通 模板");
+        throw new Error("仅支持 U校园、WE Learn、学习通 与 腾讯开悟 模板");
       }
 
       try {

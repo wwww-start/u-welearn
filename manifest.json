@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "AI自动答题助手",
-  "version": "1.6.0",
-  "description": "题目识别、多选与听力处理、学习时长辅助、学习通刷课与答题",
+  "version": "1.7.0",
+  "description": "题目识别、多选与听力处理、学习时长辅助、学习通与腾讯开悟刷课与答题",
   "permissions": [
     "activeTab",
     "storage",
@@ -105,6 +105,20 @@
       "js": [
         "modules/xuexitong-coze-hook.js"
       ]
+    },
+    {
+      "matches": [
+        "https://tencentarena.com/*",
+        "https://*.tencentarena.com/*"
+      ],
+      "all_frames": false,
+      "run_at": "document_idle",
+      "js": [
+        "modules/kaiwu-page-model.js",
+        "modules/kaiwu-video.js",
+        "modules/kaiwu-answer.js",
+        "modules/kaiwu-entry.js"
+      ]
     }
   ],
   "web_accessible_resources": [
@@ -122,7 +136,9 @@
         "https://*.chaoxing.com/*",
         "https://*.xuexitong.com/*",
         "https://*.chaoxing.cn/*",
-        "https://*.cxfanya.com/*"
+        "https://*.cxfanya.com/*",
+        "https://tencentarena.com/*",
+        "https://*.tencentarena.com/*"
       ]
     },
     {
@@ -133,7 +149,9 @@
         "https://*.chaoxing.com/*",
         "https://*.xuexitong.com/*",
         "https://*.chaoxing.cn/*",
-        "https://*.cxfanya.com/*"
+        "https://*.cxfanya.com/*",
+        "https://tencentarena.com/*",
+        "https://*.tencentarena.com/*"
       ]
     }
   ]
